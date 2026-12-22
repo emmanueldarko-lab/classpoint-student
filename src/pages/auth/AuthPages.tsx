@@ -214,7 +214,7 @@ function saveRegistration(value: SavedRegistration | null) {
 const PROGRAMME_OPTIONS = [
   "Computer Science",
   "Information Technology",
-  "ISE (Information Systems Engineering)",
+  "ISE (Industrial Software Engineering)",
   "Information Systems",
   "Software Engineering",
   "Cybersecurity",
