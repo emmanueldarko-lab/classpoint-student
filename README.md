@@ -4,7 +4,7 @@
 
 CLASSPOINT is a full-stack, GPS-verified student attendance platform for universities and colleges. It provides one integrated application with role-based interfaces for students, course representatives, university administrators and super administrators.
 
-The backend runs as **one bundled Vercel Function** (`api/index.ts`) with serverless API routes. Data lives in **Supabase PostgreSQL** via Prisma. A Vercel Cron job finalises expired attendance sessions and records absences automatically.
+The backend runs as **one bundled Vercel Function** (`api/index.ts`) with serverless API routes. Data lives in **Supabase PostgreSQL** via Prisma. The student and admin workspaces are deployed as two separate Vercel projects (see section 6). A scheduled GitHub Actions workflow calls the secret-protected cron endpoint every 5 minutes to finalise expired attendance sessions and record absences automatically.
 
 ---
 
@@ -19,7 +19,7 @@ The backend runs as **one bundled Vercel Function** (`api/index.ts`) with server
 | GPS | Browser Geolocation API + server-side Haversine distance verification |
 | Realtime | Optional Supabase Realtime on a non-sensitive live counter table; 5-second API polling fallback |
 | Exports | CSV, real XLSX (ZIP/XML via `fflate`), PDF (lightweight built-in generator) |
-| Scheduling | Vercel Cron (`*/5 * * * *`) calling a secret-protected function |
+| Scheduling | GitHub Actions schedule (`*/5 * * * *`) calling the secret-protected `/api/cron/finalise-expired-sessions` function (Vercel Hobby allows daily crons only) |
 
 ---
 
@@ -80,7 +80,7 @@ Copy `.env.example` to `.env`. Never commit a real `.env` file.
 | `DIRECT_URL` | **Private** | Supabase Postgres **direct/session** connection (port 5432). Used only by `prisma migrate deploy`. |
 | `SUPABASE_URL` | Public | Supabase project URL. Only used for optional Realtime. |
 | `SUPABASE_ANON_KEY` | Public | Supabase anon key. Only exposed through `/api/config` for the optional Realtime subscription. |
-| `CRON_SECRET` | **Private** | Random 32+ character value. Vercel sends it as `Authorization: Bearer <CRON_SECRET>`. |
+| `CRON_SECRET` | **Private** | Random 32+ character value. The scheduler (GitHub Actions workflow) sends it as `Authorization: Bearer <CRON_SECRET>` to `/api/cron/finalise-expired-sessions`. |
 | `APP_URL` | Public | Canonical origin, e.g. `https://classpoint.vercel.app`. Used for origin checks and reset links. |
 | `ALLOWED_ORIGINS` | Private/Optional | Comma-separated extra origins accepted for state-changing requests, e.g. Vercel preview URLs or the two local workspaces. In development, `localhost`, `127.0.0.1` and `*.localhost` are accepted automatically. |
 | `PASSWORD_RESET_WEBHOOK_URL` | **Private** | Optional HTTPS webhook that receives password-reset emails. |
@@ -127,37 +127,54 @@ The project currently configured in `.env` is `abbdnubevtexiahfgmlo` (West EU / 
 | `npm run dev:admin` | Admin frontend on port 5174 (`/admin.html`) |
 | `npm run typecheck` | Backend and frontend TypeScript checks |
 | `npm run build` | Prisma generate + migrate deploy + production Vite build (Vercel build) |
-| `npm run build:local` | Frontend-only production build |
+| `npm run build:local` | Frontend-only production build (both workspaces) |
+| `npm run build:student` | Frontend-only production build of the student app only (`dist/index.html`) |
+| `npm run build:admin` | Frontend-only production build of the admin app only (`dist/index.html`) |
 | `npm test` | Reset test DB, generate client, run all Vitest tests; `posttest` restores the Postgres client for Supabase |
 | `npm run size` | Project-size and deployment-size report |
 
 ---
 
-## 6. Vercel deployment
+## 6. Vercel deployment (two apps, two projects)
 
-`vercel.json`:
+CLASSPOINT is deployed as two independent Vercel projects backed by the **same Supabase database**. Each project is a complete full-stack deployment (its own frontend plus the bundled `api/index.ts` Function), so each app has its own origin and its own host-only session cookie.
 
-- Framework: `vite`, output directory `dist`.
-- Multi-page build: `index.html` is the student app; `admin.html` is the admin app (served at `/admin.html`, with `/admin` rewritten to it).
-- Build command: `prisma generate && prisma migrate deploy && vite build`.
-- `api/index.ts` is a **single bundled Vercel Function** handling all `/api/*` routes via rewrites. This stays within the Hobby plan's 12-function limit.
-- Function `maxDuration`: 60 seconds.
-- Cron: `GET /api/cron/finalise-expired-sessions` every 5 minutes UTC.
+| GitHub repo | Vercel project | `APP_TARGET` | Serves at `/` |
+|---|---|---|---|
+| `emmanueldarko-lab/classpoint-student` | `classpoint-student` | `student` | Student app (`index.html`) |
+| `emmanueldarko-lab/classpoint-admin` | `classpoint-admin` | `admin` | Admin app (`admin.html`, emitted as `dist/index.html`, hash routes) |
 
-Set all environment variables in the Vercel dashboard. Vercel Cron runs only on production deployments. On the Hobby plan, cron execution is scheduled with **hourly precision**, so a `*/5` expression may be invoked roughly once per hour; closing a session explicitly finalises it immediately.
+- `APP_TARGET` in `vite.config.ts` selects the workspace: `student` builds only `index.html`, `admin` builds only `admin.html` and renames it to `dist/index.html`, and unset builds both pages for local use (`npm run build:local`).
+- Both `vercel.json` files run `prisma generate && prisma migrate deploy && vite build` and rewrite `/api/*` to the single bundled Function `api/index.ts` (`maxDuration` 60 s). `api/index.ts` keeps the deployment inside the Hobby plan's 12-function limit.
+- `D:\ATTENDANCE` is the student repo; `D:\ATTENDANCE-admin` is the admin repo (identical source, only `vercel.json` differs: `APP_TARGET=admin` and no cron workflow).
 
-Deploy:
+### Environment variables (per Vercel project, Production)
+
+| Variable | Student project | Admin project |
+|---|---|---|
+| `DATABASE_URL` | Supabase transaction pooler (`pgbouncer=true`) | same |
+| `DIRECT_URL` | Supabase session pooler (port 5432) for `prisma migrate deploy` | same |
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Realtime + `/api/config` | same |
+| `APP_URL` | `https://classpoint-student.vercel.app` | `https://classpoint-admin.vercel.app` |
+| `ALLOWED_ORIGINS` | `https://classpoint-student.vercel.app,https://classpoint-admin.vercel.app` | same |
+| `CRON_SECRET` | random 48-hex secret (cron endpoint + GitHub Actions secret) | not needed |
+
+### Scheduled absence finalisation
+
+Vercel Hobby accounts only allow **daily** cron jobs, so the `*/5 * * * *` Vercel Cron was removed from `vercel.json`. Instead, `.github/workflows/finalise-sessions.yml` in the **student** repo calls `GET https://classpoint-student.vercel.app/api/cron/finalise-expired-sessions` every 5 minutes with `Authorization: Bearer $CRON_SECRET`. Store the same value as a GitHub Actions repository secret named `CRON_SECRET` (student repo → Settings → Secrets and variables → Actions). Closing a session explicitly finalises it immediately, so the scheduled call is a safety net for sessions that expire on their own.
+
+### Live deployments
+
+| App | URL |
+|---|---|
+| Student | https://classpoint-student.vercel.app |
+| Admin | https://classpoint-admin.vercel.app |
+
+Pushes to `main` in either repo auto-deploy that project to production. Verify:
 
 ```bash
-npm run build
-vercel --prod
-```
-
-Verify:
-
-```bash
-curl https://<your-domain>/api/health
-curl https://<your-domain>/api/config
+curl https://classpoint-student.vercel.app/api/health
+curl https://classpoint-admin.vercel.app/api/health
 ```
 
 ### Optional Supabase Realtime
