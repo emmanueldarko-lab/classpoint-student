@@ -25,8 +25,37 @@ function adminEntryAsIndex(): Plugin {
   };
 }
 
+// In development the admin workspace runs on its own port (5174). Vite's
+// default SPA fallback would serve index.html (the student app) for "/" and
+// any route, so rewrite page requests to admin.html when APP_TARGET=admin.
+function adminDevEntry(): Plugin {
+  return {
+    name: "classpoint-admin-dev-entry",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        const url = req.url || "/";
+        const queryIndex = url.indexOf("?");
+        const pathname = queryIndex >= 0 ? url.slice(0, queryIndex) : url;
+        const rest = queryIndex >= 0 ? url.slice(queryIndex) : "";
+        const isModuleOrAsset =
+          pathname.startsWith("/@") ||
+          pathname.startsWith("/src/") ||
+          pathname.startsWith("/node_modules/") ||
+          pathname.startsWith("/api/") ||
+          pathname.startsWith("/models/") ||
+          pathname === "/admin.html" ||
+          pathname === "/index.html" ||
+          /\.[a-zA-Z0-9]+$/.test(pathname);
+        if (!isModuleOrAsset) req.url = `/admin.html${rest}`;
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), ...(target === "admin" ? [adminEntryAsIndex()] : [])],
+  plugins: [react(), ...(target === "admin" ? [adminEntryAsIndex(), adminDevEntry()] : [])],
   server: {
     port: 5173,
     // Allow the two workspaces to use separate hostnames so their session

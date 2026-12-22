@@ -257,10 +257,18 @@ export function FaceCapture({
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/20">
               <div className="h-full rounded-full bg-emerald-400 transition-all" style={{ width: `${Math.round((progress?.actionProgress ?? 0) * 100)}%` }} />
             </div>
-            {activeAction === "TURN_RIGHT" && (
-              <div className="flex items-center gap-2 text-xs text-slate-200">
-                <span>Turn direction:</span>
-                <span className="rounded bg-white/15 px-2 py-0.5 font-semibold">→ right</span>
+            {phase === "capturing" && (
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
+                <span>
+                  {activeAction === "BLINK_TWICE" || activeAction === "BLINK_ONCE"
+                    ? `Blinks ${progress?.blinksDone ?? 0}/${progress?.blinksNeeded ?? (activeAction === "BLINK_TWICE" ? 2 : 1)} · Eyes ${Math.round((progress?.eyeOpen ?? 0) * 100)}%`
+                    : activeAction === "TURN_RIGHT"
+                      ? `Turn ${(progress?.yaw ?? 0).toFixed(2)} rad ${progress?.turnReached ? "✓ now face forward" : "→ right"}`
+                      : activeAction === "LOOK_STRAIGHT"
+                        ? `Straight frames ${progress?.straightCollected ?? 0}/5`
+                        : ""}
+                </span>
+                <span>{progress?.fps ? `${progress.fps} fps` : ""}</span>
               </div>
             )}
           </div>

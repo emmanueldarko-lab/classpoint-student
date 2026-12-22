@@ -22,7 +22,7 @@ export const FACE_LIMITS = {
   centerY: [0.28, 0.72] as const,
   brightness: [35, 238] as const,
   minSharpness: 15,
-  turnReach: 0.3, // client margin above the server's 0.22 rad requirement
+  turnReach: 0.25, // client margin above the server's 0.22 rad requirement
   turnReturn: 0.15,
   eyeOpen: 0.7,
   eyeClosed: 0.42,
@@ -39,9 +39,15 @@ export function loadFaceApi(): Promise<FaceApiModule> {
       const mod = (await import("@vladmandic/face-api/dist/face-api.esm.js")) as unknown as FaceApiModule & { default?: FaceApiModule };
       const faceapi = ((mod as { default?: FaceApiModule }).default?.nets ? mod.default : mod) as FaceApiModule;
       const tf = faceapi.tf as unknown as { setBackend(name: string): Promise<boolean>; ready(): Promise<void> };
+      // setBackend resolves false (rather than throwing) when a backend is
+      // unavailable, so check the result before falling back to CPU.
+      let webgl = false;
       try {
-        await tf.setBackend("webgl");
+        webgl = await tf.setBackend("webgl");
       } catch {
+        webgl = false;
+      }
+      if (!webgl) {
         try {
           await tf.setBackend("cpu");
         } catch {
@@ -64,7 +70,6 @@ export function loadFaceApi(): Promise<FaceApiModule> {
 }
 
 export interface FrameMetrics {
-  descriptor: number[];
   /** Head yaw in radians, display space (positive = nose points to the right of the preview). */
   yaw: number;
   /** Head pitch in radians (positive = looking down). */
@@ -158,7 +163,10 @@ export class FaceTracker {
   private readonly cropCtx: CanvasRenderingContext2D;
   private readonly hashCanvas: HTMLCanvasElement;
   private readonly hashCtx: CanvasRenderingContext2D;
-  private eyeOpenRef = 0.28;
+  /** Adaptive open-eye reference (0 until the first frame). */
+  private eyeOpenRef = 0;
+  /** Landmark detection task of the last frame; the descriptor is computed lazily. */
+  private lastTask: { withFaceDescriptor(): Promise<{ descriptor?: Float32Array } | undefined> } | null = null;
 
   constructor(faceapi: FaceApiModule, video: HTMLVideoElement, options: { mirror?: boolean } = {}) {
     this.faceapi = faceapi;
@@ -175,9 +183,26 @@ export class FaceTracker {
   }
 
   reset() {
-    this.eyeOpenRef = 0.28;
+    this.eyeOpenRef = 0;
+    this.lastTask = null;
   }
 
+  /** Active TensorFlow.js backend ("webgl" or "cpu"), for diagnostics. */
+  get backend(): string {
+    const tf = this.faceapi.tf as unknown as { getBackend?: () => string };
+    try {
+      return tf.getBackend?.() || "";
+    } catch {
+      return "";
+    }
+  }
+
+  /**
+   * Analyses one live frame: face box, landmarks, pose and eye openness.
+   * Only the lightweight detector + landmark models run here so the loop stays
+   * fast enough to catch a natural blink; the 128-d descriptor is computed on
+   * demand with descriptor() for the few frames that are kept as evidence.
+   */
   async analyze(): Promise<FrameResult> {
     const video = this.video;
     const vw = video.videoWidth;
@@ -187,31 +212,29 @@ export class FaceTracker {
     }
 
     const { faceapi } = this;
-    const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.45 });
+    const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 256, scoreThreshold: 0.35 });
+    let task: { withFaceDescriptor(): Promise<{ descriptor?: Float32Array } | undefined> } | null = null;
     let detection: any;
     try {
-      detection = await faceapi
-        .detectSingleFace(video, options)
-        .withFaceLandmarks()
-        .withFaceDescriptor();
+      task = faceapi.detectSingleFace(video, options).withFaceLandmarks() as unknown as typeof task;
+      detection = await task;
     } catch {
       detection = undefined;
+      task = null;
     }
 
-    if (!detection || !detection.descriptor || !detection.landmarks) {
+    if (!detection || !detection.landmarks) {
+      this.lastTask = null;
       return { faceDetected: false, metrics: null, qualityOk: false, straightOk: false, hint: "Keep your whole face inside the oval." };
     }
 
     const points: Array<{ x: number; y: number }> = detection.landmarks.positions.map((p: { x: number; y: number }) => ({ x: p.x, y: p.y }));
     const box = detection.detection?.box || { x: 0, y: 0, width: 0, height: 0 };
     if (points.length < 68 || box.width <= 0) {
+      this.lastTask = null;
       return { faceDetected: false, metrics: null, qualityOk: false, straightOk: false, hint: "Keep your whole face inside the oval." };
     }
-
-    const descriptor = Array.from(detection.descriptor as Float32Array, (n) => round(Number(n) || 0, 5));
-    if (descriptor.length !== 128) {
-      return { faceDetected: false, metrics: null, qualityOk: false, straightOk: false, hint: "Keep your whole face inside the oval." };
-    }
+    this.lastTask = task;
 
     // --- Pose from landmarks -------------------------------------------------
     const leftEye = eyeCentre(points, LEFT_EYE);
@@ -229,10 +252,12 @@ export class FaceTracker {
     const pitch = clamp(Math.atan2(0.78 - noseDrop, 1) * 0.9, -0.9, 0.9);
 
     // --- Eye openness (adaptive baseline) ------------------------------------
+    // The baseline converges within a few open-eye frames and only drifts down
+    // slowly afterwards, so a blink never drags the reference down with it.
     const ear = (eyeAspectRatio(points, LEFT_EYE) + eyeAspectRatio(points, RIGHT_EYE)) / 2;
-    if (ear > this.eyeOpenRef * 0.72) {
-      this.eyeOpenRef = clamp(this.eyeOpenRef * 0.97 + ear * 0.03, 0.2, 0.46);
-    }
+    if (this.eyeOpenRef <= 0) this.eyeOpenRef = clamp(ear, 0.16, 0.55);
+    else if (ear > this.eyeOpenRef) this.eyeOpenRef = clamp(this.eyeOpenRef * 0.6 + ear * 0.4, 0.16, 0.55);
+    else this.eyeOpenRef = clamp(this.eyeOpenRef * 0.995 + ear * 0.005, 0.16, 0.55);
     const closedRef = this.eyeOpenRef * 0.58;
     const eyeOpen = clamp((ear - closedRef) / Math.max(0.04, this.eyeOpenRef - closedRef), 0, 1);
 
@@ -282,7 +307,6 @@ export class FaceTracker {
     const frameHash = fnv1a(hashGray);
 
     const metrics: FrameMetrics = {
-      descriptor,
       yaw: round(yaw, 4),
       pitch: round(pitch, 4),
       eyeOpen: round(eyeOpen, 4),
@@ -313,6 +337,23 @@ export class FaceTracker {
 
     return { faceDetected: true, metrics, qualityOk, straightOk, hint };
   }
+
+  /**
+   * Computes the 128-d face descriptor for the most recently analysed frame.
+   * This runs the heavier recognition model, so it is only called for frames
+   * that are actually kept as evidence.
+   */
+  async descriptor(): Promise<number[] | null> {
+    if (!this.lastTask) return null;
+    try {
+      const full = await this.lastTask.withFaceDescriptor();
+      if (!full?.descriptor || full.descriptor.length !== 128) return null;
+      const values = Array.from(full.descriptor, (n) => round(Number(n) || 0, 5));
+      return values.length === 128 && values.every((n) => Number.isFinite(n)) ? values : null;
+    } catch {
+      return null;
+    }
+  }
 }
 
 export interface CaptureProgress {
@@ -329,6 +370,10 @@ export interface CaptureProgress {
   straightCollected?: number;
   straightNeeded?: number;
   durationMs: number;
+  /** Live diagnostics shown under the hint so students can see their actions register. */
+  eyeOpen?: number;
+  yaw?: number;
+  fps?: number;
 }
 
 export class FaceCaptureError extends Error {
@@ -379,6 +424,7 @@ export async function runGuidedCapture(tracker: FaceTracker, actions: FaceAction
   let turnPhase: "wait-start" | "turning" | "returned" = "wait-start";
   let returnCount = 0;
   let maxYaw = 0;
+  let minYaw = Number.POSITIVE_INFINITY;
   let straightCount = 0;
   let straightRef: number[] | null = null;
   let lastStraightAt = 0;
@@ -387,6 +433,11 @@ export async function runGuidedCapture(tracker: FaceTracker, actions: FaceAction
   let blinkSamples = 0;
   let turnSamples = 0;
   let lastProgressSent = 0;
+  let fps = 0;
+  let fpsFrames = 0;
+  let fpsWindowStart = startedAt;
+  let lastEyeOpen: number | undefined;
+  let lastYaw: number | undefined;
 
   const emit = (action: FaceAction, hint: string, faceDetected: boolean, actionProgress: number, extra: Partial<CaptureProgress> = {}) => {
     const now = performance.now();
@@ -400,14 +451,15 @@ export async function runGuidedCapture(tracker: FaceTracker, actions: FaceAction
       faceDetected,
       actionProgress: clamp(actionProgress, 0, 1),
       durationMs: Math.round(now - startedAt),
+      fps,
       ...extra,
     });
   };
 
-  const addSample = (action: FaceAction, metrics: FrameMetrics, t: number) => {
+  const pushSample = (action: FaceAction, metrics: FrameMetrics, descriptor: number[], t: number) => {
     samples.push({
       action,
-      descriptor: metrics.descriptor,
+      descriptor,
       yaw: metrics.yaw,
       pitch: metrics.pitch,
       eyeOpen: metrics.eyeOpen,
@@ -422,11 +474,21 @@ export async function runGuidedCapture(tracker: FaceTracker, actions: FaceAction
     lastSampleHash = metrics.frameHash;
   };
 
-  const addStraightSample = (action: FaceAction, metrics: FrameMetrics, now: number) => {
-    addSample(action, metrics, now - startedAt);
-    straightRef = metrics.descriptor;
+  /** Computes the descriptor for this frame and stores it as evidence. */
+  const addSample = async (action: FaceAction, metrics: FrameMetrics, t: number): Promise<number[] | null> => {
+    const descriptor = await tracker.descriptor();
+    if (!descriptor) return null;
+    pushSample(action, metrics, descriptor, t);
+    return descriptor;
+  };
+
+  const addStraightSample = async (action: FaceAction, metrics: FrameMetrics, now: number): Promise<boolean> => {
+    const descriptor = await addSample(action, metrics, now - startedAt);
+    if (!descriptor) return false;
+    straightRef = descriptor;
     lastStraightAt = now;
     duplicateSkips = 0;
+    return true;
   };
 
   while (true) {
@@ -442,15 +504,25 @@ export async function runGuidedCapture(tracker: FaceTracker, actions: FaceAction
     const visible = frame.faceDetected && Boolean(m);
     const visibleEnough = visible && m!.faceWidth >= 0.13 && m!.brightness >= 20 && m!.brightness <= 250;
 
+    fpsFrames++;
+    if (now - fpsWindowStart >= 500) {
+      fps = Math.round((fpsFrames * 1000) / (now - fpsWindowStart));
+      fpsFrames = 0;
+      fpsWindowStart = now;
+    }
+    if (m) {
+      lastEyeOpen = m.eyeOpen;
+      lastYaw = m.yaw;
+    }
+
     // ---- Padding phase: hold until the server's minimum duration -----------
     if (actionIndex >= actions.length) {
       if (elapsed >= minDurationMs) break;
       if (visible && frame.straightOk && m && m.frameHash !== lastSampleHash && now - lastStraightAt >= 100 && straightCount < 8) {
-        addStraightSample("LOOK_STRAIGHT", m, now);
-        straightCount++;
+        if (await addStraightSample("LOOK_STRAIGHT", m, performance.now())) straightCount++;
       }
-      emit("LOOK_STRAIGHT", "Almost done — hold still and keep looking at the camera.", visible, 1, { straightCollected: straightCount, straightNeeded: 3 });
-      await sleep(30);
+      emit("LOOK_STRAIGHT", "Almost done — hold still and keep looking at the camera.", visible, 1, { straightCollected: straightCount, straightNeeded: 3, eyeOpen: lastEyeOpen, fps });
+      await sleep(15);
       continue;
     }
 
@@ -474,8 +546,8 @@ export async function runGuidedCapture(tracker: FaceTracker, actions: FaceAction
       const needed = action === "BLINK_TWICE" ? 2 : 1;
       const minSeries = action === "BLINK_TWICE" ? 12 : 8;
       if (!visibleEnough) {
-        emit(action, "Keep your whole face inside the oval so we can see your eyes.", false, 0, { blinksDone: blinks, blinksNeeded: needed });
-        await sleep(30);
+        emit(action, "Keep your whole face inside the oval so we can see your eyes.", false, 0, { blinksDone: blinks, blinksNeeded: needed, fps });
+        await sleep(20);
         continue;
       }
       const eyeOpen = m!.eyeOpen;
@@ -489,35 +561,46 @@ export async function runGuidedCapture(tracker: FaceTracker, actions: FaceAction
           blinkState = "closed";
         }
       }
-      // Capture straight samples during the blink phase so the action is
-      // represented in the evidence and contributes clean descriptors.
-      if (frame.straightOk && m!.frameHash !== lastSampleHash && now - lastStraightAt >= 90 && blinkSamples < 8) {
-        addStraightSample(action, m!, now);
-        blinkSamples++;
-      } else if (blinkSamples === 0 && frame.qualityOk && m!.frameHash !== lastSampleHash) {
-        addStraightSample(action, m!, now);
-        blinkSamples++;
+      // Keep a few straight-facing evidence frames with descriptors, but skip
+      // the heavier recognition model while the eyes are closing/closed so
+      // blink tracking runs at the full camera frame rate.
+      const openNow = eyeOpen >= FACE_LIMITS.eyeOpen;
+      if (openNow && frame.straightOk && m!.frameHash !== lastSampleHash && now - lastStraightAt >= 90 && blinkSamples < 8) {
+        if (await addStraightSample(action, m!, performance.now())) blinkSamples++;
+      } else if (openNow && blinkSamples === 0 && frame.qualityOk && m!.frameHash !== lastSampleHash) {
+        if (await addStraightSample(action, m!, performance.now())) blinkSamples++;
       }
       const done = sawWideOpen && blinks >= needed && blinkState === "open" && blinkSeries.length >= minSeries;
-      emit(action, needed === 2 ? "Look at the camera and blink twice naturally." : "Look at the camera and blink once naturally.", true, blinks / needed, { blinksDone: blinks, blinksNeeded: needed });
+      const hint = sawWideOpen && blinkState === "closed"
+        ? "Now open your eyes."
+        : !sawWideOpen
+          ? "Look straight at the camera with your eyes open."
+          : needed === 2
+            ? (blinks === 0 ? "Blink twice naturally — close and open your eyes." : "One more blink — nice and natural.")
+            : "Blink once naturally — close and open your eyes.";
+      emit(action, hint, true, blinks / needed, { blinksDone: blinks, blinksNeeded: needed, eyeOpen, fps });
       if (done) {
         if (blinkSamples === 0) {
-          addSample(action, m!, now - startedAt);
+          const added = await addSample(action, m!, performance.now() - startedAt);
+          if (!added) {
+            await sleep(15);
+            continue;
+          }
           blinkSamples = 1;
         }
         actionIndex++;
-        actionStartedAt = now;
+        actionStartedAt = performance.now();
         emit(actions[actionIndex] || action, "", true, 0);
       }
-      await sleep(20);
+      await sleep(15);
       continue;
     }
 
     // ---- TURN_RIGHT ------------------------------------------------------------
     if (action === "TURN_RIGHT") {
       if (!visibleEnough) {
-        emit(action, "Keep your whole face inside the oval.", false, turnPhase === "returned" ? 0.8 : turnPhase === "turning" ? 0.5 : 0, { turnReached: turnPhase !== "wait-start" });
-        await sleep(30);
+        emit(action, "Keep your whole face inside the oval.", false, turnPhase === "returned" ? 0.8 : turnPhase === "turning" ? 0.5 : 0, { turnReached: turnPhase !== "wait-start", yaw: lastYaw, fps });
+        await sleep(20);
         continue;
       }
       const yaw = m!.yaw;
@@ -525,54 +608,71 @@ export async function runGuidedCapture(tracker: FaceTracker, actions: FaceAction
         if (Math.abs(yaw) <= 0.1) {
           yawSeries.push(yaw);
           maxYaw = Math.max(maxYaw, yaw);
+          minYaw = Math.min(minYaw, yaw);
           turnPhase = "turning";
-          if (frame.straightOk && m!.frameHash !== lastSampleHash && now - lastStraightAt >= 90) addStraightSample(action, m!, now);
+          if (frame.straightOk && m!.frameHash !== lastSampleHash && now - lastStraightAt >= 90) {
+            await addStraightSample(action, m!, performance.now());
+          }
         }
-        emit(action, "Face the camera first, then turn your head to the right.", true, 0.05, { turnReached: false });
-        await sleep(20);
+        emit(action, "Face the camera first, then turn your head to the right.", true, 0.05, { turnReached: false, yaw, fps });
+        await sleep(15);
         continue;
       }
       yawSeries.push(yaw);
       maxYaw = Math.max(maxYaw, yaw);
+      minYaw = Math.min(minYaw, yaw);
 
       if (turnPhase === "turning") {
         // Mid-turn sample: keep the descriptor close to the straight reference
         // so the whole evidence set stays consistent.
-        const consistent = !straightRef || euclideanDistance(m!.descriptor, straightRef) <= 0.45;
-        if (yaw >= 0.1 && yaw <= 0.4 && consistent && frame.qualityOk && m!.frameHash !== lastSampleHash && turnSamples < 4) {
-          addSample(action, m!, now - startedAt);
-          turnSamples++;
+        if (yaw >= 0.1 && yaw <= 0.4 && frame.qualityOk && m!.frameHash !== lastSampleHash && turnSamples < 4) {
+          const descriptor = await tracker.descriptor();
+          if (descriptor && (!straightRef || euclideanDistance(descriptor, straightRef) <= 0.45)) {
+            pushSample(action, m!, descriptor, performance.now() - startedAt);
+            turnSamples++;
+          }
         }
-        if (maxYaw >= FACE_LIMITS.turnReach) {
+        // The server also requires a swing of at least 0.18 rad from the
+        // starting pose, so require a little more than that here.
+        if (maxYaw >= FACE_LIMITS.turnReach && maxYaw - minYaw >= 0.2) {
           turnPhase = "returned";
           returnCount = 0;
         }
-        emit(action, "Keep turning — nose towards the arrow on the right.", true, clamp(maxYaw / FACE_LIMITS.turnReach, 0, 1) * 0.8, { turnReached: maxYaw >= FACE_LIMITS.turnReach });
-        await sleep(20);
+        const progress = clamp(maxYaw / FACE_LIMITS.turnReach, 0, 1) * 0.8;
+        emit(action, yaw < 0.08 ? "Start turning your head to the right — nose towards the arrow." : "Keep turning — nose towards the arrow on the right.", true, progress, { turnReached: maxYaw >= FACE_LIMITS.turnReach, yaw, fps });
+        await sleep(15);
         continue;
       }
 
       // turnPhase === "returned": wait until the student faces the camera again.
       if (yaw <= FACE_LIMITS.turnReturn) returnCount++;
       else returnCount = 0;
-      if (turnSamples === 0 && yaw >= 0.08 && yaw <= 0.35 && frame.qualityOk && (!straightRef || euclideanDistance(m!.descriptor, straightRef) <= 0.45)) {
-        addSample(action, m!, now - startedAt);
-        turnSamples++;
+      if (turnSamples === 0 && yaw >= 0.08 && yaw <= 0.35 && frame.qualityOk) {
+        const descriptor = await tracker.descriptor();
+        if (descriptor && (!straightRef || euclideanDistance(descriptor, straightRef) <= 0.45)) {
+          pushSample(action, m!, descriptor, performance.now() - startedAt);
+          turnSamples++;
+        }
       }
       const returned = returnCount >= 3 && yawSeries.length >= 8;
-      emit(action, "Now face the camera again.", true, returned ? 1 : 0.85, { turnReached: true });
+      emit(action, "Now face the camera again.", true, returned ? 1 : 0.85, { turnReached: true, yaw, fps });
       if (returned) {
         if (turnSamples === 0) {
           // Always include at least one TURN_RIGHT sample.
-          addSample(action, m!, now - startedAt);
+          const descriptor = await tracker.descriptor();
+          if (!descriptor) {
+            await sleep(15);
+            continue;
+          }
+          pushSample(action, m!, descriptor, performance.now() - startedAt);
           turnSamples++;
         }
         actionIndex++;
-        actionStartedAt = now;
+        actionStartedAt = performance.now();
         straightCount = 0;
         lastStraightAt = 0;
       }
-      await sleep(20);
+      await sleep(15);
       continue;
     }
 
@@ -585,24 +685,22 @@ export async function runGuidedCapture(tracker: FaceTracker, actions: FaceAction
       }
       const straight = frame.straightOk && m!.frameHash !== lastSampleHash && now - lastStraightAt >= 110;
       if (straight && straightCount < 8) {
-        addStraightSample(action, m!, now);
-        straightCount++;
+        if (await addStraightSample(action, m!, performance.now())) straightCount++;
       } else if (frame.straightOk) {
         duplicateSkips++;
         // If the sensor produces identical frames, still accept a few samples:
         // the blink and turn frames already prove live motion.
         if (duplicateSkips >= 4 && straightCount < 5 && now - lastStraightAt >= 110) {
-          addStraightSample(action, m!, now);
-          straightCount++;
+          if (await addStraightSample(action, m!, performance.now())) straightCount++;
         }
       }
-      const done = straightCount >= 5 && actionElapsed >= 550;
-      emit(action, frame.hint === "Hold still." ? "Look straight at the camera." : frame.hint, true, straightCount / 5, { straightCollected: straightCount, straightNeeded: 3 });
+      const done = straightCount >= 5 && performance.now() - actionStartedAt >= 550;
+      emit(action, frame.hint === "Hold still." ? "Look straight at the camera." : frame.hint, true, straightCount / 5, { straightCollected: straightCount, straightNeeded: 3, eyeOpen: lastEyeOpen, yaw: lastYaw, fps });
       if (done) {
         actionIndex++;
-        actionStartedAt = now;
+        actionStartedAt = performance.now();
       }
-      await sleep(20);
+      await sleep(15);
       continue;
     }
 
@@ -617,8 +715,8 @@ export async function runGuidedCapture(tracker: FaceTracker, actions: FaceAction
 
   return {
     samples,
-    blinkSeries: blinkSeries.slice(-400),
-    yawSeries: yawSeries.slice(-400),
+    blinkSeries: blinkSeries.slice(-1500),
+    yawSeries: yawSeries.slice(-1500),
     durationMs: Math.round(performance.now() - startedAt),
   };
 }
