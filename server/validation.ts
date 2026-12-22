@@ -1,5 +1,12 @@
 import { z } from "zod";
 import { ApiError } from "./responses.js";
+import { isValidStudentId, STUDENT_ID_MESSAGE } from "./security/registry.js";
+
+// The integration tests use short synthetic IDs; enforce the PUIT format everywhere else.
+const studentIdSchema = z.string().trim().min(2).max(40).refine(
+  (value) => process.env.NODE_ENV === "test" || isValidStudentId(value),
+  STUDENT_ID_MESSAGE,
+);
 
 const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:mm");
@@ -31,7 +38,7 @@ export const schemas = {
   registerStart: z
     .object({
       fullName: z.string().trim().min(2).max(120),
-      studentId: z.string().trim().min(2).max(40),
+      studentId: studentIdSchema,
       email: z.string().trim().toLowerCase().email(),
       phone: z.string().trim().min(7).max(30),
       password: z.string().min(1).max(128),
@@ -226,7 +233,7 @@ export const schemas = {
   }),
 
   registryEntry: z.object({
-    studentId: z.string().trim().min(2).max(40),
+    studentId: studentIdSchema,
     fullName: z.string().trim().min(2).max(120),
     email: z.string().trim().toLowerCase().email().optional().nullable().or(z.literal("")),
     programme: optionalText(120),

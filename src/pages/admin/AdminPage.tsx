@@ -281,7 +281,7 @@ function RegistryTab({ onDone, onError }: { onDone: (message: string) => void; o
           <h2 className="section-title mb-1">Add an authorised student</h2>
           <p className="muted mb-4 text-xs">Only students whose Student ID and full name match this register can create an account. The full name must contain all the names registered here.</p>
           <form onSubmit={submitAdd} className="grid gap-3 sm:grid-cols-2">
-            <div><label className="label">Student ID</label><input className="input" name="studentId" placeholder="e.g. UG-2024-0001" required /></div>
+            <div><label className="label">Student ID</label><input className="input" name="studentId" placeholder="PUIT/23210060" pattern="(?:PUIT/)?\d{8,10}" title="8 to 10 digits, e.g. PUIT/23210060" required /></div>
             <div><label className="label">Full name (as registered)</label><input className="input" name="fullName" placeholder="e.g. Ama Mensah" required /></div>
             <div><label className="label">University email (optional)</label><input className="input" type="email" name="email" /></div>
             <div><label className="label">Programme (optional)</label><input className="input" name="programme" /></div>
@@ -292,7 +292,7 @@ function RegistryTab({ onDone, onError }: { onDone: (message: string) => void; o
         <section className="card-pad">
           <h2 className="section-title mb-1">Bulk import</h2>
           <p className="muted mb-3 text-xs">One student per line: <code>studentId, fullName, programme, level, email</code>. A header row is ignored.</p>
-          <textarea className="input min-h-32 font-mono text-xs" value={importText} onChange={(e) => setImportText(e.target.value)} placeholder={"studentId, fullName, programme, level, email\nUG-2024-0001, Ama Mensah, BSc Computer Science, 300, ama@university.edu.gh"} />
+          <textarea className="input min-h-32 font-mono text-xs" value={importText} onChange={(e) => setImportText(e.target.value)} placeholder={"studentId, fullName, programme, level, email\nPUIT/23210060, Ama Mensah, Computer Science, 300, ama@university.edu.gh"} />
           <button className="btn-primary mt-3" disabled={importText.trim().length < 3 || importCsv.isPending} onClick={() => importCsv.mutate()}>{importCsv.isPending ? "Importing…" : "Import students"}</button>
           {importResult && (
             <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">

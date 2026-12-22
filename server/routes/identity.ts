@@ -5,7 +5,7 @@ import { notify } from "../notifications.js";
 import { ApiError, ok } from "../responses.js";
 import { parse, readJson, schemas } from "../validation.js";
 import { query } from "../request.js";
-import { normalizeStudentId } from "../security/registry.js";
+import { canonicalStudentId, normalizeStudentId, STUDENT_ID_MESSAGE } from "../security/registry.js";
 import { logAuthEvent } from "../security/auth-log.js";
 import { reviewEnrolmentRequest } from "../security/biometric-service.js";
 
@@ -23,6 +23,10 @@ function parseRegistryLines(text: string) {
     const [studentId, fullName, programme, level, email] = parts;
     if (!studentId || !fullName || studentId.length < 2 || fullName.length < 2) {
       errors.push(`Line ${index + 1}: expected "studentId, fullName, programme, level, email".`);
+      return;
+    }
+    if (!canonicalStudentId(studentId)) {
+      errors.push(`Line ${index + 1}: ${STUDENT_ID_MESSAGE}`);
       return;
     }
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {

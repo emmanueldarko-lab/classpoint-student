@@ -1,8 +1,26 @@
 import { prisma } from "../db.js";
 
+/**
+ * Canonical student ID format: PUIT/ followed by 8–10 digits (e.g. PUIT/23210060).
+ * A plain digit string is accepted as well and is stored in the PUIT/ form, so
+ * `23210060` and `PUIT/23210060` always resolve to the same unique account.
+ */
+export const STUDENT_ID_MESSAGE = "Student ID must be 8 to 10 digits, for example PUIT/23210060 or 23210060.";
+const STUDENT_ID_RE = /^(?:PUIT[\/\-]?)?(\d{8,10})$/;
+
+export function canonicalStudentId(raw: string): string | null {
+  const value = raw.trim().toUpperCase().replace(/\s+/g, "");
+  const match = STUDENT_ID_RE.exec(value);
+  return match ? `PUIT/${match[1]}` : null;
+}
+
+export function isValidStudentId(raw: string) {
+  return canonicalStudentId(raw) !== null;
+}
+
 /** Normalises a student ID for storage and uniqueness checks. */
 export function normalizeStudentId(studentId: string) {
-  return studentId.trim().replace(/\s+/g, " ").toUpperCase();
+  return canonicalStudentId(studentId) ?? studentId.trim().replace(/\s+/g, " ").toUpperCase();
 }
 
 function nameTokens(name: string) {

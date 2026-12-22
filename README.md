@@ -221,7 +221,7 @@ CLASSPOINT requires every student to prove **who they are** before attendance ca
 
 ### Student registration (7 stages)
 
-1. **Student details** — full name, student ID, email, phone, password + confirmation, department, programme, level, academic year, semester and a data-protection confirmation (`POST /api/auth/register/start`).
+1. **Student details** — full name, student ID, email, phone, password + confirmation, department, programme, level, academic year, semester and a data-protection confirmation (`POST /api/auth/register/start`). Student IDs must be **8–10 digits**, typed either plainly (`23210060`) or as `PUIT/23210060`; both forms are canonicalised to `PUIT/<digits>` so they resolve to the same unique account. Invalid formats are rejected with a clear message before the registry check.
 2. **Student ID verification** — the student ID and name are checked against the authorised university register (`StudentRegistryEntry`, managed in the admin app under **Student registry**; single add or CSV bulk import). Unknown, inactive or name-mismatched IDs are rejected with “We could not verify your Student ID. Please check your details or contact the university administrator.” A student ID can only be registered once: the database UNIQUE constraint makes concurrent attempts race-safe and duplicates return “Registration failed. This Student ID has already been registered by another user.”
 3. **Email verification** — a 6-digit code (hashed at rest, 15-minute expiry, 5 attempts, resend) must be entered before activation (`POST /api/auth/register/verify-email`). Delivery uses Resend, a generic webhook, or — when no sender is configured — the **admin-verified fallback**: the account stays `PENDING_VERIFICATION` until an administrator presses **Verify email** in **Accounts & access**. In development the code is echoed to the browser.
 4. **Password policy** — at least 10 characters with upper, lower, number and special character; common passwords, keyboard/number sequences, 4+ repeated characters and personal information are rejected, and the Have-I-Been-Pwned range API is checked (k-anonymity; the password is never sent). Passwords are hashed with **Argon2id** (19 MiB, t=2, p=1); legacy bcrypt hashes are upgraded on next sign-in. Password recovery returns a generic response for any input, uses a single-use time-limited link, revokes all sessions and writes an audit entry.
@@ -294,8 +294,9 @@ Course representatives can **take attendance for any course they select** (opera
 - Absence finalisation, idempotence, cancelled lectures, records available without login, early closure
 - Unauthenticated access, private env exposure, origin checks, course scope
 - Client capture loop (scripted 30 fps webcam): blink-twice → turn-right → look-straight evidence passes the server liveness rules, single-blink attendance capture, and small partial blinks / single-frame quick blinks
+- Student ID format: `PUIT/23210060` and plain-digit equivalents canonicalise to the same unique ID; invalid formats are rejected on registration and registry writes
 
-Latest verified run: **7 test files, 51 tests passed** (`DATABASE_URL=file:./test.db npx vitest run`: absence 5, attendance 6, auth 12, capture-loop 3, identity 13, security 7, timetable 5). Both TypeScript projects (`tsconfig.json`, `tsconfig.app.json`) typecheck clean and `vite build` succeeds with the face engine emitted as a separate lazy chunk.
+Latest verified run: **8 test files, 54 tests passed** (`DATABASE_URL=file:./test.db npx vitest run`: absence 5, attendance 6, auth 12, capture-loop 3, identity 13, security 7, student-id 3, timetable 5). Both TypeScript projects (`tsconfig.json`, `tsconfig.app.json`) typecheck clean and `vite build` succeeds with the face engine emitted as a separate lazy chunk.
 
 ---
 

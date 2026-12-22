@@ -153,7 +153,7 @@ export function LoginPage({ showRegister = true }: { showRegister?: boolean }) {
           <input
             className="input"
             autoComplete="username"
-            placeholder="e.g. UG-2024-0001 or you@university.edu.gh"
+            placeholder="PUIT/23210060 or you@university.edu.gh"
             value={identifier}
             onChange={(e) => setIdentifier(e.target.value)}
             required
@@ -427,7 +427,19 @@ export function RegisterPage() {
         <form onSubmit={submitDetails} className="space-y-3.5">
           <div className="grid gap-3 sm:grid-cols-2">
             <div><label className="label">Full name</label><input className="input" value={form.fullName} onChange={set("fullName")} autoComplete="name" required /></div>
-            <div><label className="label">Student ID</label><input className="input" value={form.studentId} onChange={set("studentId")} placeholder="e.g. UG-2024-0001" required /></div>
+            <div>
+              <label className="label">Student ID</label>
+              <input
+                className="input"
+                value={form.studentId}
+                onChange={set("studentId")}
+                placeholder="PUIT/23210060"
+                pattern="(?:PUIT/)?\d{8,10}"
+                title="8 to 10 digits, for example PUIT/23210060 or 23210060"
+                required
+              />
+              <p className="mt-1 text-xs text-slate-500">8–10 digits, with or without the PUIT/ prefix.</p>
+            </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div><label className="label">Email address</label><input className="input" type="email" value={form.email} onChange={set("email")} autoComplete="email" required /></div>
@@ -641,7 +653,7 @@ export function ForgotPasswordPage() {
             Local development link: <Link className="break-all font-medium text-brand-600 hover:underline" to={`/reset-password?token=${encodeURIComponent(devToken)}`}>Open reset link</Link>
           </p>
         )}
-        <div><label className="label">Email address or Student ID</label><input className="input" value={identifier} onChange={(e) => setIdentifier(e.target.value)} required /></div>
+        <div><label className="label">Email address or Student ID</label><input className="input" placeholder="PUIT/23210060 or you@university.edu.gh" value={identifier} onChange={(e) => setIdentifier(e.target.value)} required /></div>
         <button className="btn-primary w-full" disabled={busy}>{busy ? "Sending…" : "Request reset link"}</button>
         <Link to="/login" className="block text-center text-sm font-medium text-brand-600 hover:underline">Back to sign in</Link>
       </form>
