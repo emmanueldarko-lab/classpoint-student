@@ -26,6 +26,11 @@ export function statusBadge(value: string) {
     CANCELLED: "badge-blue",
     ACTIVE: "badge-green",
     PENDING: "badge-amber",
+    PENDING_VERIFICATION: "badge-amber",
+    PENDING_REVIEW: "badge-amber",
+    SUSPENDED: "badge-red",
+    DISABLED: "badge-red",
+    LOCKED: "badge-red",
     APPROVED: "badge-green",
     REJECTED: "badge-red",
   };

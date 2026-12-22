@@ -11,6 +11,8 @@ import { formatDateOnly } from "../timetable.js";
 import { ApiError, ok } from "../responses.js";
 import { parse, readJson, schemas } from "../validation.js";
 import { query } from "../request.js";
+import { consumeFaceVerificationToken, requireFaceVerificationToken } from "../security/biometric-service.js";
+import { getSettingBool } from "../security/settings.js";
 import {
   ATTENDANCE_STATUS,
   COUNTED_STATUSES,
@@ -114,6 +116,22 @@ export async function handleAttendanceRoutes(request: Request, path: string, met
     });
     if (!enrolment) throw new ApiError(403, MESSAGES.notEnrolled, "NOT_ENROLLED");
 
+    // Face identity verification is mandatory before GPS is even considered:
+    // the student must present a live face matching the one enrolled on this
+    // account, proven by a short-lived single-use token bound to this session.
+    const biometricRequired = await getSettingBool("biometric_required", true);
+    let faceToken: Awaited<ReturnType<typeof requireFaceVerificationToken>> | null = null;
+    if (biometricRequired) {
+      if (!body.faceVerificationToken) {
+        throw new ApiError(403, "Verify your face before marking attendance. Press MARK ATTENDANCE and complete the face check.", "FACE_VERIFICATION_REQUIRED");
+      }
+      faceToken = await requireFaceVerificationToken({
+        userId: user.id,
+        sessionId: session.id,
+        token: body.faceVerificationToken,
+      });
+    }
+
     const threshold = await getGpsAccuracyThreshold();
     if (!assertAccuracy(body.accuracy, threshold)) {
       throw new ApiError(
@@ -162,6 +180,8 @@ export async function handleAttendanceRoutes(request: Request, path: string, met
       throw new ApiError(409, MESSAGES.expired, "SESSION_EXPIRED");
     }
 
+    if (faceToken) await consumeFaceVerificationToken(faceToken.id);
+
     let record;
     try {
       record = await prisma.attendanceRecord.create({
@@ -174,8 +194,11 @@ export async function handleAttendanceRoutes(request: Request, path: string, met
           markedAt: new Date(),
           verificationDistance: distance,
           reportedGpsAccuracy: body.accuracy,
-          verificationResult: "INSIDE_GEOFENCE",
-          source: "STUDENT_GPS",
+          verificationResult: faceToken ? "FACE_AND_GEOFENCE" : "INSIDE_GEOFENCE",
+          faceMatchDistance: faceToken?.similarity != null ? Math.round((1 - faceToken.similarity) * 1000) / 1000 : null,
+          faceVerifiedAt: faceToken ? faceToken.createdAt : null,
+          livenessStatus: faceToken?.livenessStatus ?? null,
+          source: faceToken ? "STUDENT_FACE_GPS" : "STUDENT_GPS",
         },
       });
     } catch (error) {
@@ -197,6 +220,9 @@ export async function handleAttendanceRoutes(request: Request, path: string, met
     await audit(user.id, "ATTENDANCE_MARKED", "attendance_record", record.id, {
       distance: Math.round(distance),
       accuracy: body.accuracy,
+      faceVerified: Boolean(faceToken),
+      faceSimilarity: faceToken?.similarity ?? null,
+      livenessStatus: faceToken?.livenessStatus ?? null,
     });
     await notify(user.id, "Attendance recorded", MESSAGES.inside, "SUCCESS", record.id);
     return ok({

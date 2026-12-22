@@ -27,9 +27,22 @@ export const SESSION_TTL_HOURS = 12;
 export const PASSWORD_RESET_TTL_MINUTES = 30;
 export const RATE_LIMITS = {
   login: { limit: 10, windowMs: 10 * 60 * 1000 },
-  register: { limit: 5, windowMs: 60 * 60 * 1000 },
+  register: { limit: 10, windowMs: 60 * 60 * 1000 },
+  emailVerify: { limit: 15, windowMs: 15 * 60 * 1000 },
   mark: { limit: 8, windowMs: 60 * 1000 },
   resetRequest: { limit: 3, windowMs: 60 * 60 * 1000 },
+  biometricChallenge: { limit: 40, windowMs: 5 * 60 * 1000 },
+  biometricEnrol: { limit: 20, windowMs: 10 * 60 * 1000 },
+  biometricVerify: { limit: 30, windowMs: 5 * 60 * 1000 },
+  recovery: { limit: 5, windowMs: 60 * 60 * 1000 },
+} as const;
+
+export const ACCOUNT_STATUS = {
+  PENDING_VERIFICATION: "PENDING_VERIFICATION",
+  ACTIVE: "ACTIVE",
+  SUSPENDED: "SUSPENDED",
+  DISABLED: "DISABLED",
+  LOCKED: "LOCKED",
 } as const;
 
 export const MESSAGES = {

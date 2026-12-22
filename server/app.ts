@@ -1,6 +1,8 @@
 import { handleAdminRoutes } from "./routes/admin.js";
 import { handleAttendanceRoutes } from "./routes/attendance.js";
 import { handleAuthRoutes } from "./routes/auth.js";
+import { handleBiometricRoutes } from "./routes/biometric.js";
+import { handleIdentityRoutes } from "./routes/identity.js";
 import { handleCatalogRoutes } from "./routes/catalog.js";
 import { handleCorrectionRoutes } from "./routes/corrections.js";
 import { handleCronRoutes } from "./routes/cron.js";
@@ -13,6 +15,7 @@ import { errorResponse, fail, ok } from "./responses.js";
 
 const handlers = [
   handleAuthRoutes,
+  handleBiometricRoutes,
   handleCronRoutes,
   handleAttendanceRoutes,
   handleSessionRoutes,
@@ -20,6 +23,7 @@ const handlers = [
   handleCorrectionRoutes,
   handleReportRoutes,
   handleAdminRoutes,
+  handleIdentityRoutes,
   handleCatalogRoutes,
 ];
 

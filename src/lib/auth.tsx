@@ -2,11 +2,32 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { api } from "./api";
 import type { SessionUser } from "../../shared/types";
 
+export interface LoginResult {
+  mfaRequired: boolean;
+  challengeToken?: string;
+}
+
+export interface RegistrationStartResult {
+  registrationToken: string;
+  email: string;
+  studentId: string | null;
+  next: "VERIFY_EMAIL";
+  emailDelivery: "EMAIL" | "DEV_ECHO" | "ADMIN_VERIFICATION";
+  devCode?: string;
+}
+
 interface AuthContextValue {
   user: SessionUser | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  register: (payload: Record<string, unknown>) => Promise<void>;
+  /** Sign in with student ID or email + password. May return an MFA challenge. */
+  login: (identifier: string, password: string) => Promise<LoginResult>;
+  /** Complete a staff MFA challenge with a 6-digit authenticator code. */
+  completeMfa: (challengeToken: string, code: string) => Promise<SessionUser>;
+  registerStart: (payload: Record<string, unknown>) => Promise<RegistrationStartResult>;
+  verifyEmail: (registrationToken: string, code: string) => Promise<{ next: string }>;
+  resendEmail: (registrationToken: string) => Promise<{ message: string; emailDelivery: string; devCode?: string }>;
+  /** Store the session user returned when face enrolment activates the account. */
+  setSessionUser: (user: SessionUser) => void;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -31,18 +52,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [refresh]);
 
-  const login = useCallback(async (email: string, password: string) => {
-    setUser(await api<SessionUser>("/auth/login", {
+  const login = useCallback(async (identifier: string, password: string): Promise<LoginResult> => {
+    const result = await api<SessionUser | { mfaRequired: true; challengeToken: string }>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
-    }));
+      body: JSON.stringify({ identifier, password }),
+    });
+    if (result && typeof result === "object" && "mfaRequired" in result && result.mfaRequired) {
+      return { mfaRequired: true, challengeToken: result.challengeToken };
+    }
+    setUser(result as SessionUser);
+    return { mfaRequired: false };
   }, []);
 
-  const register = useCallback(async (payload: Record<string, unknown>) => {
-    setUser(await api<SessionUser>("/auth/register", {
+  const completeMfa = useCallback(async (challengeToken: string, code: string) => {
+    const result = await api<SessionUser>("/auth/login/mfa", {
+      method: "POST",
+      body: JSON.stringify({ challengeToken, code }),
+    });
+    setUser(result);
+    return result;
+  }, []);
+
+  const registerStart = useCallback(async (payload: Record<string, unknown>) => {
+    return api<RegistrationStartResult>("/auth/register/start", {
       method: "POST",
       body: JSON.stringify(payload),
-    }));
+    });
+  }, []);
+
+  const verifyEmail = useCallback(async (registrationToken: string, code: string) => {
+    return api<{ next: string }>("/auth/register/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ registrationToken, code }),
+    });
+  }, []);
+
+  const resendEmail = useCallback(async (registrationToken: string) => {
+    return api<{ message: string; emailDelivery: string; devCode?: string }>("/auth/register/resend-email", {
+      method: "POST",
+      body: JSON.stringify({ registrationToken }),
+    });
+  }, []);
+
+  const setSessionUser = useCallback((next: SessionUser) => {
+    setUser(next);
   }, []);
 
   const logout = useCallback(async () => {
@@ -50,7 +103,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
-  const value = useMemo(() => ({ user, loading, login, register, logout, refresh }), [user, loading, login, register, logout, refresh]);
+  const value = useMemo(
+    () => ({ user, loading, login, completeMfa, registerStart, verifyEmail, resendEmail, setSessionUser, logout, refresh }),
+    [user, loading, login, completeMfa, registerStart, verifyEmail, resendEmail, setSessionUser, logout, refresh],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

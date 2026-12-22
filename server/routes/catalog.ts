@@ -104,7 +104,7 @@ export async function handleCatalogRoutes(request: Request, path: string, method
 
   // Semesters
   if (path === "/api/semesters" && method === "GET") {
-    await requireUser(request);
+    // Public reference data: the registration form lists semesters before sign-in.
     return ok(await prisma.semester.findMany({ orderBy: { startDate: "desc" } }));
   }
   if (path === "/api/semesters" && method === "POST") {
@@ -195,10 +195,21 @@ export async function handleCatalogRoutes(request: Request, path: string, method
           : {}),
         ...(search ? { OR: [{ studentId: { contains: search } }, { email: { contains: search } }, { fullName: { contains: search } }] } : {}),
       },
-      select: { id: true, fullName: true, studentId: true, email: true, role: true, programme: true, level: true, accountStatus: true },
+      select: { id: true, fullName: true, studentId: true, email: true, role: true, programme: true, level: true, accountStatus: true, emailVerifiedAt: true, biometricProfile: { select: { enrolmentStatus: true } } },
       orderBy: { fullName: "asc" },
     });
-    return ok(users);
+    return ok(users.map((u) => ({
+      id: u.id,
+      fullName: u.fullName,
+      studentId: u.studentId,
+      email: u.email,
+      role: u.role,
+      programme: u.programme,
+      level: u.level,
+      accountStatus: u.accountStatus,
+      emailVerified: Boolean(u.emailVerifiedAt),
+      faceStatus: u.biometricProfile?.enrolmentStatus || "NOT_ENROLLED",
+    })));
   }
   if (path === "/api/users" && method === "POST") {
     const user = await requireRole(request, "COURSE_REPRESENTATIVE", "UNIVERSITY_ADMIN", "SUPER_ADMIN");
@@ -237,7 +248,7 @@ export async function handleCatalogRoutes(request: Request, path: string, method
     await audit(user.id, "USER_CREATED", "user", created.id, { role: body.role, courseId: body.courseId });
     return ok({ id: created.id, fullName: created.fullName, email: created.email, role: created.role }, 201);
   }
-  if (path.startsWith("/api/users/") && method === "PUT") {
+  if (/^\/api\/users\/[^/]+$/.test(path) && method === "PUT") {
     const user = await requireRole(request, "COURSE_REPRESENTATIVE", "UNIVERSITY_ADMIN", "SUPER_ADMIN");
     const id = idAt(path, 2);
     const body = parse(schemas.profileUpdate, await readJson(request));
@@ -257,6 +268,15 @@ export async function handleCatalogRoutes(request: Request, path: string, method
     const body = parse(schemas.roleUpdate, await readJson(request));
     if (body.role === "SUPER_ADMIN" && user.role !== "SUPER_ADMIN") {
       throw new ApiError(403, "Only a super admin can assign the super admin role.", "FORBIDDEN");
+    }
+    if (id === user.id) {
+      throw new ApiError(400, "You cannot change your own role.", "SELF_ROLE_CHANGE");
+    }
+    const target = await prisma.user.findUnique({ where: { id } });
+    if (!target) throw new ApiError(404, "User not found.", "NOT_FOUND");
+    if (target.role === "SUPER_ADMIN" && body.role !== "SUPER_ADMIN") {
+      const otherSupers = await prisma.user.count({ where: { role: "SUPER_ADMIN", accountStatus: "ACTIVE", id: { not: target.id } } });
+      if (otherSupers === 0) throw new ApiError(400, "At least one active super admin must remain.", "LAST_SUPER_ADMIN");
     }
     const updated = await prisma.user.update({ where: { id }, data: { role: body.role } });
     await audit(user.id, "USER_ROLE_UPDATED", "user", id, { role: body.role });

@@ -1,20 +1,21 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "../server/db.js";
-import { call, createAttendanceSession, createUser, login, resetDb, seedBase } from "./helpers.js";
+import { call, createAttendanceSession, createUser, issueFaceToken, login, resetDb, seedBase } from "./helpers.js";
 
-describe("GPS attendance verification", () => {
+describe("GPS attendance verification (after face identity verification)", () => {
   beforeEach(async () => {
     await resetDb();
   });
 
-  it("records attendance when the student is inside the geofence", async () => {
+  it("records attendance when the student is inside the geofence with a valid face token", async () => {
     const base = await seedBase();
     const session = await createAttendanceSession(base);
     const cookie = await login("stu@test.dev");
+    const faceVerificationToken = await issueFaceToken(base.student.id, session.id);
     const response = await call("/api/attendance/mark", {
       method: "POST",
       cookie,
-      body: { sessionId: session.id, latitude: 5.6037, longitude: -0.187, accuracy: 10 },
+      body: { sessionId: session.id, latitude: 5.6037, longitude: -0.187, accuracy: 10, faceVerificationToken },
     });
     expect(response.status).toBe(201);
     expect(response.body.data.status).toBe("PRESENT");
@@ -25,19 +26,27 @@ describe("GPS attendance verification", () => {
       where: { sessionId_studentId: { sessionId: session.id, studentId: base.student.id } },
     });
     expect(record.verificationDistance).toBeLessThanOrEqual(session.geofenceRadius);
-    expect(record.verificationResult).toBe("INSIDE_GEOFENCE");
+    expect(record.verificationResult).toBe("FACE_AND_GEOFENCE");
+    expect(record.faceMatchDistance).not.toBeNull();
+    expect(record.faceVerifiedAt).not.toBeNull();
+    expect(record.livenessStatus).toBe("PASSED");
+    expect(record.source).toBe("STUDENT_FACE_GPS");
     const live = await prisma.attendanceLiveCount.findUniqueOrThrow({ where: { sessionId: session.id } });
     expect(live.presentCount).toBe(1);
+
+    const token = await prisma.faceVerificationToken.findFirstOrThrow({ where: { userId: base.student.id, sessionId: session.id } });
+    expect(token.usedAt).not.toBeNull();
   });
 
   it("rejects a student outside the boundary and logs the attempt", async () => {
     const base = await seedBase();
     const session = await createAttendanceSession(base);
     const cookie = await login("stu@test.dev");
+    const faceVerificationToken = await issueFaceToken(base.student.id, session.id);
     const response = await call("/api/attendance/mark", {
       method: "POST",
       cookie,
-      body: { sessionId: session.id, latitude: 5.61, longitude: -0.187, accuracy: 10 },
+      body: { sessionId: session.id, latitude: 5.61, longitude: -0.187, accuracy: 10, faceVerificationToken },
     });
     expect(response.status).toBe(403);
     expect(response.body.error.code).toBe("OUTSIDE_GEOFENCE");
@@ -46,16 +55,20 @@ describe("GPS attendance verification", () => {
     expect(response.body.error.details.radius).toBe(session.geofenceRadius);
     const audit = await prisma.auditLog.findFirst({ where: { action: "ATTENDANCE_SUSPICIOUS_OUTSIDE" } });
     expect(audit).not.toBeNull();
+    // The face token is not consumed when the geofence check fails.
+    const token = await prisma.faceVerificationToken.findFirstOrThrow({ where: { userId: base.student.id, sessionId: session.id } });
+    expect(token.usedAt).toBeNull();
   });
 
   it("rejects unreliable GPS accuracy", async () => {
     const base = await seedBase();
     const session = await createAttendanceSession(base);
     const cookie = await login("stu@test.dev");
+    const faceVerificationToken = await issueFaceToken(base.student.id, session.id);
     const response = await call("/api/attendance/mark", {
       method: "POST",
       cookie,
-      body: { sessionId: session.id, latitude: 5.6037, longitude: -0.187, accuracy: 50 },
+      body: { sessionId: session.id, latitude: 5.6037, longitude: -0.187, accuracy: 50, faceVerificationToken },
     });
     expect(response.status).toBe(422);
     expect(response.body.error.code).toBe("GPS_ACCURACY_LOW");
@@ -84,7 +97,8 @@ describe("GPS attendance verification", () => {
     const base = await seedBase();
     const session = await createAttendanceSession(base);
     const cookie = await login("stu@test.dev");
-    const payload = { sessionId: session.id, latitude: 5.6037, longitude: -0.187, accuracy: 10 };
+    const faceVerificationToken = await issueFaceToken(base.student.id, session.id);
+    const payload = { sessionId: session.id, latitude: 5.6037, longitude: -0.187, accuracy: 10, faceVerificationToken };
     expect((await call("/api/attendance/mark", { method: "POST", cookie, body: payload })).status).toBe(201);
     const duplicate = await call("/api/attendance/mark", { method: "POST", cookie, body: payload });
     expect(duplicate.status).toBe(409);

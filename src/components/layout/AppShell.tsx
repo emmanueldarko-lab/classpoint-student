@@ -13,6 +13,7 @@ import {
   LogOut,
   MapPin,
   Menu,
+  ScanFace,
   Settings,
   ShieldCheck,
   UserRound,
@@ -34,6 +35,7 @@ const common: NavItem[] = [
 const byRole: Record<string, NavItem[]> = {
   STUDENT: [
     { to: "/dashboard", label: "Dashboard", icon: icon(LayoutDashboard) },
+    { to: "/face-enrolment", label: "Face ID", icon: icon(ScanFace) },
     { to: "/courses", label: "My Courses", icon: icon(BookOpen) },
     { to: "/timetable", label: "Timetable", icon: icon(CalendarDays) },
     { to: "/records", label: "Attendance History", icon: icon(ClipboardCheck) },
@@ -201,6 +203,14 @@ export function AppShell({ children, mode = "student" }: { children: ReactNode; 
             </span>
           </div>
         </header>
+        {mode === "student" && user && !user.faceEnrolled && (
+          <div className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 sm:px-8">
+            <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+              <span><strong>Face ID not set up.</strong> Enrol your face once so you can verify your identity when marking attendance.</span>
+              <NavLink to="/face-enrolment" className="btn-primary btn-sm"><ScanFace size={14} /> Set up Face ID</NavLink>
+            </div>
+          </div>
+        )}
         {liveSession && (
           <div className="border-b border-amber-200 bg-amber-50 px-4 py-3 sm:px-8">
             <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-3">

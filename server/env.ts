@@ -15,6 +15,15 @@ export const env = {
   resetWebhookUrl: process.env.PASSWORD_RESET_WEBHOOK_URL || "",
   resetWebhookSecret: process.env.PASSWORD_RESET_WEBHOOK_SECRET || "",
   isProduction: process.env.NODE_ENV === "production",
+  // Identity verification configuration
+  biometricEncryptionKey: process.env.BIOMETRIC_ENCRYPTION_KEY || "",
+  biometricProvider: (process.env.BIOMETRIC_PROVIDER || "LOCAL").toUpperCase(),
+  resendApiKey: process.env.RESEND_API_KEY || "",
+  emailFrom: process.env.EMAIL_FROM || "CLASSPOINT <onboarding@resend.dev>",
+  emailWebhookUrl: process.env.EMAIL_WEBHOOK_URL || "",
+  emailWebhookSecret: process.env.EMAIL_WEBHOOK_SECRET || "",
+  emailDevEcho: process.env.NODE_ENV !== "production" || process.env.EMAIL_DEV_ECHO === "1",
+  passwordBreachCheck: process.env.PASSWORD_BREACH_CHECK !== "off" && process.env.NODE_ENV !== "test",
 };
 
 export function isHttpsApp() {

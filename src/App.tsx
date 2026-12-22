@@ -7,12 +7,13 @@ import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from "
 import {
   StudentCorrectionsPage, StudentCoursesPage, StudentDashboardPage, StudentHistoryPage, StudentTimetablePage,
 } from "./pages/student/StudentPages";
+import { FaceEnrolmentPage } from "./pages/student/FaceEnrolmentPage";
 import {
   ActivatePage, CoursesPage, LivePage, RecordsPage, RepDashboardPage, ReportsPage, SettingsPage,
   StudentsPage, TakeAttendancePage, TimetablePage,
 } from "./pages/representative/RepPages";
 import { AdminPage } from "./pages/admin/AdminPage";
-import { CorrectionReviewPage, NotFoundPage, NotificationsPage, ProfilePage } from "./pages/SharedPages";
+import { CorrectionReviewPage, NotFoundPage, NotificationsPage, PrivacyPage, ProfilePage } from "./pages/SharedPages";
 import type { Role } from "../shared/types";
 
 type AppMode = "student" | "admin";
@@ -66,8 +67,10 @@ function AppRoutes({ mode }: { mode: AppMode }) {
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
 
         <Route path="/dashboard" element={p(<StudentDashboardPage />, studentRoles)} />
+        <Route path="/face-enrolment" element={p(<FaceEnrolmentPage />, studentRoles)} />
         <Route path="/courses" element={p(<StudentCoursesPage />, studentRoles)} />
         <Route path="/timetable" element={p(<StudentTimetablePage />, studentRoles)} />
         <Route path="/records" element={p(<StudentHistoryPage />, studentRoles)} />
@@ -86,6 +89,7 @@ function AppRoutes({ mode }: { mode: AppMode }) {
       <Route path="/login" element={<LoginPage showRegister={false} />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/privacy" element={<PrivacyPage />} />
 
       <Route path="/dashboard" element={p(<RepDashboardPage />, staff)} />
       <Route path="/courses" element={p(<CoursesPage />, staff)} />

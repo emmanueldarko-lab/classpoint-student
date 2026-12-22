@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, CalendarDays, CheckCircle2, ClipboardCheck, MapPin, Percent } from "lucide-react";
+import { Link } from "react-router-dom";
+import { BookOpen, CalendarDays, CheckCircle2, ClipboardCheck, MapPin, Percent, ScanFace, X } from "lucide-react";
 import { api, ApiClientError } from "../../lib/api";
+import { useAuth } from "../../lib/auth";
 import { formatDate, formatTime, statusBadge } from "../../lib/format";
 import { Badge, EmptyState, ErrorBox, PageHeader, Spinner, StatCard } from "../../components/common/Ui";
+import { FaceCapture, type FaceVerificationResponse } from "../../components/biometric/FaceCapture";
 
 type Course = { id: string; courseCode: string; courseTitle: string; creditHours: number; department?: { name: string } };
 type ActiveSession = {
@@ -31,11 +34,13 @@ function geoMessage(error: GeolocationPositionError) {
 }
 
 export function StudentDashboardPage() {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [result, setResult] = useState<{ message: string; course: string; date: string; time: string; status: string } | null>(null);
   const [locationError, setLocationError] = useState("");
   const [autoMessage, setAutoMessage] = useState("");
   const [alertSession, setAlertSession] = useState<ActiveSession | null>(null);
+  const [faceSession, setFaceSession] = useState<{ id: string; label: string; auto: boolean } | null>(null);
   const [autoMark, setAutoMark] = useState(() => localStorage.getItem("classpoint_auto_mark") === "1");
   const seenSessions = useRef<Set<string>>(new Set());
   const attemptedSessions = useRef<Set<string>>(new Set());
@@ -45,7 +50,7 @@ export function StudentDashboardPage() {
   const lectures = useQuery({ queryKey: ["today-lectures"], queryFn: () => api<Lecture[]>("/schedules/today"), refetchInterval: 30000 });
 
   const mark = useMutation({
-    mutationFn: (payload: { sessionId: string; latitude: number; longitude: number; accuracy: number }) =>
+    mutationFn: (payload: { sessionId: string; latitude: number; longitude: number; accuracy: number; faceVerificationToken: string }) =>
       api<{ message: string; course: string; date: string; timeMarked?: string; status: string }>("/attendance/mark", {
         method: "POST", body: JSON.stringify(payload),
       }),
@@ -57,10 +62,11 @@ export function StudentDashboardPage() {
     onError: (error) => setLocationError(error instanceof ApiClientError ? error.message : "Unable to mark attendance."),
   });
 
-  const requestMark = useCallback((sessionId: string, auto = false) => {
+  // Step 2 of attendance: after the face check issues a single-use token, verify
+  // the device's location and submit both proofs together.
+  const runLocationMark = useCallback((sessionId: string, faceVerificationToken: string, auto: boolean) => {
     setResult(null);
     setLocationError("");
-    if (auto) setAutoMessage("");
     if (!navigator.geolocation) {
       const message = "Your browser does not support location verification. Use a modern browser with location services enabled.";
       if (auto) setAutoMessage(`Auto mark: ${message}`); else setLocationError(message);
@@ -72,9 +78,10 @@ export function StudentDashboardPage() {
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
         accuracy: position.coords.accuracy,
+        faceVerificationToken,
       }, {
         onSuccess: () => {
-          if (auto) setAutoMessage("Auto mark: attendance recorded. You are within the classroom zone.");
+          if (auto) setAutoMessage("Auto mark: attendance recorded. Your face and location were verified.");
         },
         onError: (error) => {
           const message = error instanceof ApiClientError ? error.message : "Unable to mark attendance.";
@@ -89,6 +96,33 @@ export function StudentDashboardPage() {
       GEO_OPTIONS,
     );
   }, [mark]);
+
+  // Step 1 of attendance: face identity verification. The camera check always
+  // runs before location is requested, and the server rejects any mark request
+  // that does not carry a valid face-verification token.
+  const requestMark = useCallback((sessionId: string, auto = false) => {
+    setResult(null);
+    setLocationError("");
+    if (auto) setAutoMessage("");
+    if (!user?.faceEnrolled) {
+      const message = "Face ID is not set up on your account yet. Open the Face ID page to enrol your face before marking attendance.";
+      if (auto) setAutoMessage(`Auto mark: ${message}`); else setLocationError(message);
+      return;
+    }
+    const session = sessions.data?.find((item) => item.id === sessionId);
+    setFaceSession({
+      id: sessionId,
+      label: session ? `${session.course.courseCode} — ${session.course.courseTitle}` : "Active attendance session",
+      auto,
+    });
+  }, [user, sessions.data]);
+
+  const handleFaceVerified = (verification: FaceVerificationResponse) => {
+    const current = faceSession;
+    if (!current) return;
+    setFaceSession(null);
+    runLocationMark(current.id, verification.verificationToken, current.auto);
+  };
 
   useEffect(() => {
     if (!sessions.data?.length) return;
@@ -122,6 +156,15 @@ export function StudentDashboardPage() {
           Auto mark
         </label>
       } />
+      {user && !user.faceEnrolled && (
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900">
+          <div>
+            <p className="font-bold">Face ID is not set up</p>
+            <p className="mt-1">Enrol your face once so you can prove it is you when marking attendance.</p>
+          </div>
+          <Link to="/face-enrolment" className="btn-primary btn-sm"><ScanFace size={15} /> Set up Face ID</Link>
+        </div>
+      )}
       {alertSession && (
         <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900">
           <p className="font-bold">ATTENDANCE IS NOW ACTIVE</p>
@@ -129,6 +172,7 @@ export function StudentDashboardPage() {
           <button className="btn-primary mt-3 btn-sm" disabled={mark.isPending} onClick={() => requestMark(alertSession.id)}>
             <MapPin size={16} /> {mark.isPending ? "Verifying location…" : "MARK ATTENDANCE"}
           </button>
+          <p className="mt-2 text-xs text-amber-800">You will complete a short face check, then your location is verified.</p>
         </div>
       )}
 
@@ -176,7 +220,7 @@ export function StudentDashboardPage() {
                   <button className="btn-primary mt-4" disabled={mark.isPending} onClick={() => requestMark(session.id)}>
                     <MapPin size={16} /> {mark.isPending ? "Verifying location…" : "MARK ATTENDANCE"}
                   </button>
-                  <p className="muted mt-2 text-xs">Location is requested when you press this button, or automatically when Auto mark is on and a new session starts.</p>
+                  <p className="muted mt-2 text-xs">Pressing this button opens the face check first; your location is requested only after your face is verified. With Auto mark on, the face check opens automatically when a new session starts.</p>
                 </div>
               ))}
             </div>
@@ -205,6 +249,33 @@ export function StudentDashboardPage() {
           )}
         </section>
       </div>
+
+      {faceSession && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/60 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label="Face verification">
+          <div className="card-pad relative my-auto w-full max-w-lg">
+            <button
+              type="button"
+              className="absolute right-3 top-3 rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              onClick={() => setFaceSession(null)}
+              aria-label="Close face verification"
+            >
+              <X size={18} />
+            </button>
+            <p className="pr-8 text-xs font-semibold uppercase tracking-wide text-brand-700">Attendance · {faceSession.label}</p>
+            <div className="mt-3">
+              <FaceCapture
+                purpose="ATTENDANCE"
+                sessionId={faceSession.id}
+                title="Verify it is you"
+                description="Complete the short liveness check. Your face is matched only against the face enrolled on your account; your location is checked next."
+                startLabel="Start face verification"
+                onResult={(value) => handleFaceVerified(value as FaceVerificationResponse)}
+                onCancel={() => setFaceSession(null)}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

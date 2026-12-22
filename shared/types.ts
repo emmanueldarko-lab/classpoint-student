@@ -6,6 +6,8 @@ export type Role =
 
 export type AttendanceStatus = "PRESENT" | "ABSENT" | "EXCUSED" | "CANCELLED";
 
+export type AccountStatus = "PENDING_VERIFICATION" | "ACTIVE" | "SUSPENDED" | "DISABLED" | "LOCKED";
+
 export interface SessionUser {
   id: string;
   fullName: string;
@@ -17,6 +19,9 @@ export interface SessionUser {
   level: string | null;
   academicYear: string | null;
   accountStatus: string;
+  emailVerified: boolean;
+  faceEnrolled: boolean;
+  mfaEnabled: boolean;
 }
 
 export interface AttendanceSummary {

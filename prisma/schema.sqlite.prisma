@@ -38,6 +38,7 @@ model User {
   fullName       String
   studentId      String?  @unique
   email          String   @unique
+  phone          String?
   passwordHash   String
   role           String   @default("STUDENT")
   departmentId   String?
@@ -45,6 +46,17 @@ model User {
   level          String?
   academicYear   String?
   accountStatus  String   @default("ACTIVE")
+  emailVerifiedAt DateTime?
+  registrationExpiresAt DateTime?
+  registrationTokenHash String? @unique
+  failedLoginAttempts   Int      @default(0)
+  lockedUntil           DateTime?
+  lastLoginAt           DateTime?
+  consentAcceptedAt     DateTime?
+  biometricConsentAt    DateTime?
+  passwordChangedAt     DateTime?
+  mfaEnabled            Boolean  @default(false)
+  mfaSecret             String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -60,9 +72,18 @@ model User {
   authSessions   AuthSession[]
   passwordResetTokens PasswordResetToken[]
   settingsUpdated SystemSetting[]
+  biometricProfile BiometricProfile?
+  biometricVerificationLogs BiometricVerificationLog[]
+  authLogs       AuthenticationLog[]
+  biometricChallenges BiometricChallenge[]
+  biometricEnrolmentRequests BiometricEnrolmentRequest[]
+  faceVerificationTokens FaceVerificationToken[]
+  emailVerificationCodes EmailVerificationCode[]
+  mfaChallenges  MfaChallenge[]
 
   @@index([role])
   @@index([departmentId])
+  @@index([accountStatus])
 }
 
 model Course {
@@ -211,6 +232,9 @@ model AttendanceRecord {
   verificationDistance Float?
   reportedGpsAccuracy  Float?
   verificationResult   String?
+  faceMatchDistance    Float?
+  faceVerifiedAt       DateTime?
+  livenessStatus       String?
   finalisedAt          DateTime?
   correctionReason     String?
   source               String    @default("STUDENT")
@@ -284,12 +308,18 @@ model AuditLog {
 }
 
 model AuthSession {
-  id        String    @id @default(cuid())
-  userId    String
-  tokenHash String    @unique
-  expiresAt DateTime
-  revokedAt DateTime?
-  createdAt DateTime  @default(now())
+  id                String    @id @default(cuid())
+  userId            String
+  tokenHash         String    @unique
+  sessionIdentifier String?
+  deviceInfo        String?
+  ipAddress         String?
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  revokedReason     String?
+  lastUsedAt        DateTime?
+  renewedAt         DateTime?
+  createdAt         DateTime  @default(now())
 
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -327,4 +357,175 @@ model SystemSetting {
   updatedAt DateTime @updatedAt
 
   updatedByUser User? @relation(fields: [updatedBy], references: [id], onDelete: SetNull)
+}
+
+// ---------------------------------------------------------------------------
+// Identity verification, biometrics and authentication auditing
+// ---------------------------------------------------------------------------
+
+/// Authorised university student register. A student ID can only be used to
+/// register when it exists here with status ACTIVE and the name matches.
+model StudentRegistryEntry {
+  id           String   @id @default(cuid())
+  studentId    String   @unique
+  fullName     String
+  email        String?
+  programme    String?
+  level        String?
+  departmentId String?
+  status       String   @default("ACTIVE")
+  createdBy    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([status])
+}
+
+model EmailVerificationCode {
+  id        String    @id @default(cuid())
+  userId    String
+  codeHash  String
+  purpose   String    @default("REGISTRATION")
+  expiresAt DateTime
+  usedAt    DateTime?
+  attempts  Int       @default(0)
+  createdAt DateTime  @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+}
+
+/// Encrypted face template (128-d descriptors). Raw images are never stored.
+model BiometricProfile {
+  id                          String    @id @default(cuid())
+  userId                      String    @unique
+  provider                    String    @default("LOCAL")
+  providerIdentityReference   String?
+  encryptedBiometricTemplate  String
+  templateVersion             Int       @default(1)
+  enrolmentStatus             String    @default("ACTIVE")
+  qualityScore                Float?
+  livenessScore               Float?
+  descriptorCount             Int       @default(1)
+  enrolledAt                  DateTime  @default(now())
+  lastVerifiedAt              DateTime?
+  revokedAt                   DateTime?
+  createdAt                   DateTime  @default(now())
+  updatedAt                   DateTime  @updatedAt
+
+  user                        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([enrolmentStatus])
+}
+
+model BiometricVerificationLog {
+  id                 String   @id @default(cuid())
+  userId             String?
+  verificationStatus String
+  livenessStatus     String
+  matchResult        String?
+  similarity         Float?
+  distance           Float?
+  failureCategory    String?
+  purpose            String   @default("ATTENDANCE")
+  providerReference  String?
+  sessionId          String?
+  ipAddress          String?
+  createdAt          DateTime @default(now())
+
+  user               User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([verificationStatus])
+}
+
+model AuthenticationLog {
+  id              String   @id @default(cuid())
+  userId          String?
+  identifier      String?
+  eventType       String
+  eventStatus     String
+  failureCategory String?
+  ipAddress       String?
+  userAgent       String?
+  createdAt       DateTime @default(now())
+
+  user            User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([eventType, createdAt])
+}
+
+model BiometricChallenge {
+  id        String    @id @default(cuid())
+  userId    String?
+  purpose   String
+  actions   String
+  nonce     String
+  expiresAt DateTime
+  usedAt    DateTime?
+  ipAddress String?
+  createdAt DateTime  @default(now())
+
+  user      User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Short-lived, single-use proof that a live face matched the logged-in
+/// student. Attendance marking requires a valid token for that session.
+model FaceVerificationToken {
+  id             String    @id @default(cuid())
+  tokenHash      String    @unique
+  userId         String
+  sessionId      String
+  similarity     Float?
+  livenessStatus String    @default("PASSED")
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, sessionId])
+}
+
+/// Face enrolment that landed in the uncertain duplicate-match zone and needs
+/// authorised manual review before the account can be activated.
+model BiometricEnrolmentRequest {
+  id                String    @id @default(cuid())
+  userId            String
+  reason            String    @default("DUPLICATE_UNCERTAIN")
+  status            String    @default("PENDING")
+  // Null for RECOVERY requests: the student asks for help before capturing a
+  // new face, so there is no template until they re-enrol.
+  encryptedTemplate String?
+  studentNote       String?
+  descriptorCount   Int       @default(1)
+  qualityScore      Float?
+  livenessScore     Float?
+  closestDistance   Float?
+  reviewedBy        String?
+  reviewedAt        DateTime?
+  reviewNote        String?
+  createdAt         DateTime  @default(now())
+
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+}
+
+model MfaChallenge {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  attempts  Int       @default(0)
+  createdAt DateTime  @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
