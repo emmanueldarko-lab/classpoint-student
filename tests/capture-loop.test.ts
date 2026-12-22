@@ -123,4 +123,24 @@ describe("guided face capture loop", () => {
     expect(result.passed).toBe(true);
     expect(result.blinkCount).toBe(1);
   });
+
+  it("counts a small partial blink and a quick single-frame blink", async () => {
+    const actions: FaceAction[] = ["BLINK_TWICE", "LOOK_STRAIGHT"];
+    const frames: ScriptFrame[] = [
+      { eyeOpen: 1 }, { eyeOpen: 1 }, { eyeOpen: 1 },
+      // Small/partial blink: openness only dips to ~0.46 for two frames.
+      { eyeOpen: 0.47 }, { eyeOpen: 0.46 },
+      { eyeOpen: 0.9 }, { eyeOpen: 1 }, { eyeOpen: 1 },
+      // Quick blink seen in a single frame (low frame-rate webcam).
+      { eyeOpen: 0.38 },
+      { eyeOpen: 0.95 }, { eyeOpen: 1 }, { eyeOpen: 1 },
+    ];
+    const tracker = new ScriptedTracker(frames);
+    const evidence = await runGuidedCapture(tracker as unknown as FaceTracker, actions, { minDurationMs: 1500 });
+    expect(evidence.blinkSeries.filter((v) => v <= 0.5).length).toBeGreaterThanOrEqual(3);
+    const result = evaluateFaceEvidence("ATTENDANCE", actions, evidence);
+    expect(result.failureReason).toBeUndefined();
+    expect(result.passed).toBe(true);
+    expect(result.blinkCount).toBe(2);
+  });
 });

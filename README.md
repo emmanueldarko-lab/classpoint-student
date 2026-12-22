@@ -260,7 +260,7 @@ CLASSPOINT requires every student to prove **who they are** before attendance ca
 ### Face engine and deployment notes
 
 - The face engine runs entirely in the browser: `@vladmandic/face-api` is loaded lazily as its own chunk and the three model files (~7 MB total) are static assets in `public/models/face/`. No ML models are bundled into the serverless function.
-- The capture loop only runs the lightweight face detector and landmark model on each frame, so it keeps up with a live blink; the heavier 128-d recognition model runs only for the frames kept as evidence. Eye openness is measured relative to an adaptive baseline, so blinks register in different lighting, eye shapes and webcam frame rates. The capture overlay shows live feedback (blinks counted, eye-openness %, head-turn angle, fps).
+- The capture loop only runs the lightweight face detector and landmark model on each frame, so it keeps up with a live blink; the heavier 128-d recognition model runs only for the frames kept as evidence. Eye openness is measured relative to an adaptive baseline and blink thresholds are deliberately sensitive, so even a small or partial blink registers — in different lighting, eye shapes and webcam frame rates. The capture overlay shows live feedback (blinks counted, eye-openness %, head-turn angle, fps).
 - The server never trusts the browser: it issues the action sequence, verifies that the challenge is unused and unexpired, and re-runs all liveness and quality checks itself.
 - `BIOMETRIC_ENCRYPTION_KEY` is required in production; without it the biometric endpoints return `BIOMETRIC_NOT_CONFIGURED`. Changing the key makes existing templates unreadable, so students would need to re-enrol.
 
@@ -293,9 +293,9 @@ Course representatives can **take attendance for any course they select** (opera
 - Recurring weekly schedules, cancellations, temporary classroom changes, historical-record immutability
 - Absence finalisation, idempotence, cancelled lectures, records available without login, early closure
 - Unauthenticated access, private env exposure, origin checks, course scope
-- Client capture loop (scripted 30 fps webcam): blink-twice → turn-right → look-straight evidence passes the server liveness rules, plus single-blink attendance capture
+- Client capture loop (scripted 30 fps webcam): blink-twice → turn-right → look-straight evidence passes the server liveness rules, single-blink attendance capture, and small partial blinks / single-frame quick blinks
 
-Latest verified run: **7 test files, 50 tests passed** (`DATABASE_URL=file:./test.db npx vitest run`: absence 5, attendance 6, auth 12, capture-loop 2, identity 13, security 7, timetable 5). Both TypeScript projects (`tsconfig.json`, `tsconfig.app.json`) typecheck clean and `vite build` succeeds with the face engine emitted as a separate lazy chunk.
+Latest verified run: **7 test files, 51 tests passed** (`DATABASE_URL=file:./test.db npx vitest run`: absence 5, attendance 6, auth 12, capture-loop 3, identity 13, security 7, timetable 5). Both TypeScript projects (`tsconfig.json`, `tsconfig.app.json`) typecheck clean and `vite build` succeeds with the face engine emitted as a separate lazy chunk.
 
 ---
 

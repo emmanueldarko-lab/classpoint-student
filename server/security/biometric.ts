@@ -30,8 +30,10 @@ const RULES = {
   maxDuration: 90000,
   minUniqueFrameRatio: 0.6,
   // Blink thresholds on the normalised eye-openness scale (0 closed, 1 open).
-  eyeClosed: 0.42,
-  eyeOpen: 0.7,
+  // Deliberately sensitive so a small/partial blink still registers; the
+  // browser normalises openness against the student's own open-eye baseline.
+  eyeClosed: 0.5,
+  eyeOpen: 0.65,
   // Head-turn thresholds (radians).
   turnReach: 0.22,
   turnStart: 0.1,
@@ -225,7 +227,7 @@ export function evaluateFaceEvidence(
       const max = Math.max(...values);
       const min = Math.min(...values);
       blinkCount = countBlinks(values);
-      if (max < 0.75 || min > 0.45 || blinkCount < needed) {
+      if (max < 0.7 || min > 0.55 || blinkCount < needed) {
         return fail(
           "LIVENESS_FAILED",
           needed === 2
@@ -234,7 +236,7 @@ export function evaluateFaceEvidence(
           { motionRatio, blinkCount },
         );
       }
-      if (min > 0.28) qualityScore -= 0.1;
+      if (min > 0.35) qualityScore -= 0.1;
     }
 
     if (action === "TURN_RIGHT") {

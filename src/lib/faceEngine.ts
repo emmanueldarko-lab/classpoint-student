@@ -24,8 +24,11 @@ export const FACE_LIMITS = {
   minSharpness: 15,
   turnReach: 0.25, // client margin above the server's 0.22 rad requirement
   turnReturn: 0.15,
-  eyeOpen: 0.7,
-  eyeClosed: 0.42,
+  // Eye-openness thresholds on the normalised scale (0 closed, 1 open).
+  // Deliberately sensitive: a small/partial blink drops the score to <= 0.5.
+  eyeOpen: 0.65,
+  eyeClosed: 0.5,
+  eyeWide: 0.75,
 };
 
 export const MODEL_URI = "/models/face";
@@ -258,8 +261,8 @@ export class FaceTracker {
     if (this.eyeOpenRef <= 0) this.eyeOpenRef = clamp(ear, 0.16, 0.55);
     else if (ear > this.eyeOpenRef) this.eyeOpenRef = clamp(this.eyeOpenRef * 0.6 + ear * 0.4, 0.16, 0.55);
     else this.eyeOpenRef = clamp(this.eyeOpenRef * 0.995 + ear * 0.005, 0.16, 0.55);
-    const closedRef = this.eyeOpenRef * 0.58;
-    const eyeOpen = clamp((ear - closedRef) / Math.max(0.04, this.eyeOpenRef - closedRef), 0, 1);
+    const closedRef = this.eyeOpenRef * 0.72;
+    const eyeOpen = clamp((ear - closedRef) / Math.max(0.03, this.eyeOpenRef - closedRef), 0, 1);
 
     // --- Framing -------------------------------------------------------------
     const faceWidth = box.width / vw;
@@ -421,6 +424,8 @@ export async function runGuidedCapture(tracker: FaceTracker, actions: FaceAction
   let blinkState: "open" | "closed" | "unknown" = "unknown";
   let blinks = 0;
   let sawWideOpen = false;
+  let closedFrames = 0;
+  let minClosedOpen = 1;
   let turnPhase: "wait-start" | "turning" | "returned" = "wait-start";
   let returnCount = 0;
   let maxYaw = 0;
@@ -552,13 +557,24 @@ export async function runGuidedCapture(tracker: FaceTracker, actions: FaceAction
       }
       const eyeOpen = m!.eyeOpen;
       blinkSeries.push(eyeOpen);
-      if (eyeOpen >= 0.8) sawWideOpen = true;
+      if (eyeOpen >= FACE_LIMITS.eyeWide) sawWideOpen = true;
       if (sawWideOpen) {
         if (eyeOpen >= FACE_LIMITS.eyeOpen) {
-          if (blinkState === "closed") blinks += 1;
+          // A blink counts when the eyes stayed closed for at least two
+          // frames (a small/partial blink at normal frame rates) or dipped
+          // clearly in a single frame (low frame rates / quick blinks).
+          if (blinkState === "closed" && (closedFrames >= 2 || minClosedOpen <= 0.4)) blinks += 1;
           blinkState = "open";
+          closedFrames = 0;
+          minClosedOpen = 1;
         } else if (eyeOpen <= FACE_LIMITS.eyeClosed) {
-          blinkState = "closed";
+          if (blinkState !== "closed") {
+            blinkState = "closed";
+            closedFrames = 0;
+            minClosedOpen = 1;
+          }
+          closedFrames += 1;
+          minClosedOpen = Math.min(minClosedOpen, eyeOpen);
         }
       }
       // Keep a few straight-facing evidence frames with descriptors, but skip
@@ -576,8 +592,8 @@ export async function runGuidedCapture(tracker: FaceTracker, actions: FaceAction
         : !sawWideOpen
           ? "Look straight at the camera with your eyes open."
           : needed === 2
-            ? (blinks === 0 ? "Blink twice naturally — close and open your eyes." : "One more blink — nice and natural.")
-            : "Blink once naturally — close and open your eyes.";
+            ? (blinks === 0 ? "Blink twice — even a small blink counts." : "One more blink — nice and natural.")
+            : "Blink once — even a small blink counts.";
       emit(action, hint, true, blinks / needed, { blinksDone: blinks, blinksNeeded: needed, eyeOpen, fps });
       if (done) {
         if (blinkSamples === 0) {
