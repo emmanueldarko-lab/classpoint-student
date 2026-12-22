@@ -266,6 +266,22 @@ export function RegisterPage() {
   useEffect(() => {
     api<Department[]>("/departments").then(setDepartments).catch(() => setDepartments([]));
     api<Semester[]>("/semesters").then(setSemesters).catch(() => setSemesters([]));
+    // Development-only resume link, used when a registration was started
+    // outside this browser (for example through the API during testing).
+    const params = new URLSearchParams(window.location.search);
+    const resumeToken = import.meta.env.DEV ? params.get("resume") : null;
+    if (resumeToken) {
+      const resumed: SavedRegistration = {
+        token: resumeToken,
+        email: params.get("email") || "",
+        emailDelivery: params.get("delivery") || "DEV_ECHO",
+        devCode: params.get("code") || undefined,
+      };
+      saveRegistration(resumed);
+      setSaved(resumed);
+      setStep("email");
+      return;
+    }
     const previous = loadSaved();
     if (previous) {
       setSaved(previous);
