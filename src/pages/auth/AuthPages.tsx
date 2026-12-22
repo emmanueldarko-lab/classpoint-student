@@ -211,6 +211,33 @@ function saveRegistration(value: SavedRegistration | null) {
   }
 }
 
+const PROGRAMME_OPTIONS = [
+  "Computer Science",
+  "Information Technology",
+  "ISE (Information Systems Engineering)",
+  "Information Systems",
+  "Software Engineering",
+  "Cybersecurity",
+  "Data Science",
+  "Computer Engineering",
+  "Electrical / Electronics Engineering",
+  "Mathematics",
+  "Statistics",
+  "Actuarial Science",
+  "Physics",
+  "Business Administration",
+  "Accounting",
+  "Economics",
+  "Project Management",
+  "E-Business",
+  "Entrepreneurship",
+  "Marketing",
+  "Communication Studies",
+  "Journalism",
+  "Graphic Design",
+  "Other",
+];
+
 const emptyForm = {
   fullName: "", studentId: "", email: "", phone: "", password: "", confirmPassword: "",
   departmentId: "", programme: "", level: "", academicYear: "", semesterId: "",
@@ -224,6 +251,7 @@ export function RegisterPage() {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [semesters, setSemesters] = useState<Semester[]>([]);
   const [form, setForm] = useState(emptyForm);
+  const [programmeChoice, setProgrammeChoice] = useState("");
   const [consent, setConsent] = useState(false);
   const [biometricConsent, setBiometricConsent] = useState(false);
   const [code, setCode] = useState("");
@@ -257,7 +285,8 @@ export function RegisterPage() {
     setError("");
     setEmailInfo("");
     setBiometricConsent(false);
-    setForm((f) => ({ ...f, password: "", confirmPassword: "" }));
+    setProgrammeChoice("");
+    setForm((f) => ({ ...f, password: "", confirmPassword: "", programme: "" }));
   };
 
   // ---- Stage 1 + 2: details, password policy, student ID verification -----
@@ -424,7 +453,30 @@ export function RegisterPage() {
             </select>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
-            <div><label className="label">Programme</label><input className="input" value={form.programme} onChange={set("programme")} placeholder="e.g. BSc Computer Science" /></div>
+            <div>
+              <label className="label">Programme</label>
+              <select
+                className="input"
+                value={programmeChoice}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setProgrammeChoice(value);
+                  setForm((f) => ({ ...f, programme: value === "Other" ? "" : value }));
+                }}
+              >
+                <option value="">Select programme</option>
+                {PROGRAMME_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+              {programmeChoice === "Other" && (
+                <input
+                  className="input mt-2"
+                  value={form.programme}
+                  onChange={set("programme")}
+                  placeholder="Type your programme"
+                  aria-label="Your programme"
+                />
+              )}
+            </div>
             <div><label className="label">Level</label><input className="input" value={form.level} onChange={set("level")} placeholder="e.g. 300" /></div>
             <div><label className="label">Academic year</label><input className="input" value={form.academicYear} onChange={set("academicYear")} placeholder="e.g. 2025/2026" /></div>
           </div>
