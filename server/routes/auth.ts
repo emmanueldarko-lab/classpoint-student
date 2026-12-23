@@ -25,7 +25,7 @@ import { validatePasswordPolicy } from "../security/password.js";
 import { logAuthEvent } from "../security/auth-log.js";
 import { generateEmailCode, hashEmailCode, sendEmail, sendVerificationCodeEmail } from "../security/email.js";
 import { normalizeStudentId, verifyStudentRegistry } from "../security/registry.js";
-import { getSettingNumber, SETTING_DEFAULTS } from "../security/settings.js";
+import { getSettingBool, getSettingNumber, SETTING_DEFAULTS } from "../security/settings.js";
 import { generateTotpSecret, otpauthUrl, verifyTotp } from "../security/totp.js";
 import { sha256Hex } from "../security/crypto.js";
 
@@ -111,10 +111,21 @@ export async function handleAuthRoutes(request: Request, path: string, method: s
       throw new ApiError(400, policyError, "WEAK_PASSWORD");
     }
 
-    const registry = await verifyStudentRegistry(studentId, body.fullName);
-    if (!registry.ok || !registry.entry) {
-      await logAuthEvent({ identifier: studentId, eventType: "REGISTRATION_STARTED", status: "FAILURE", failureCategory: `STUDENT_ID_${registry.reason || "NOT_VERIFIED"}`, request });
-      throw new ApiError(400, STUDENT_ID_UNVERIFIED, "STUDENT_ID_NOT_VERIFIED");
+    // Registry lookup is disabled by default so students can register with
+    // their own valid-format Student ID. Flip the `student_id_verification`
+    // setting to "1" to require the ID and name to match the university register.
+    const registryVerificationEnabled = await getSettingBool(
+      "student_id_verification",
+      SETTING_DEFAULTS.student_id_verification,
+    );
+    let registryEntry: { departmentId: string | null; programme: string | null; level: string | null } | null = null;
+    if (registryVerificationEnabled) {
+      const registry = await verifyStudentRegistry(studentId, body.fullName);
+      if (!registry.ok || !registry.entry) {
+        await logAuthEvent({ identifier: studentId, eventType: "REGISTRATION_STARTED", status: "FAILURE", failureCategory: `STUDENT_ID_${registry.reason || "NOT_VERIFIED"}`, request });
+        throw new ApiError(400, STUDENT_ID_UNVERIFIED, "STUDENT_ID_NOT_VERIFIED");
+      }
+      registryEntry = registry.entry;
     }
 
     const now = new Date();
@@ -200,9 +211,9 @@ export async function handleAuthRoutes(request: Request, path: string, method: s
           phone: body.phone.trim(),
           passwordHash,
           role: "STUDENT",
-          departmentId: body.departmentId || registry.entry.departmentId || null,
-          programme: body.programme || registry.entry.programme || null,
-          level: body.level || registry.entry.level || null,
+          departmentId: body.departmentId || registryEntry?.departmentId || null,
+          programme: body.programme || registryEntry?.programme || null,
+          level: body.level || registryEntry?.level || null,
           academicYear: body.academicYear || null,
           accountStatus: "PENDING_VERIFICATION",
           consentAcceptedAt: now,

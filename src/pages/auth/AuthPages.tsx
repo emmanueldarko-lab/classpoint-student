@@ -433,7 +433,7 @@ export function RegisterPage() {
       wide={step === "face"}
       title={step === "pending-review" ? "Enrolment submitted for review" : "Create your student account"}
       subtitle={step === "details"
-        ? "Step 1 of 3 — enter your details exactly as they appear in the university register."
+        ? "Step 1 of 3 — enter your details to create your student account."
         : step === "email"
           ? "Step 2 of 3 — verify your email address."
           : step === "face"

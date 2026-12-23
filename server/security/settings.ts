@@ -28,5 +28,9 @@ export const SETTING_DEFAULTS = {
   lockout_minutes: 15,
   email_code_ttl_minutes: 15,
   registration_ttl_hours: 24,
+  // When false, students may register with any valid-format Student ID without
+  // it being looked up on the university register first. Set to true to
+  // restore register (ID + name) verification.
+  student_id_verification: false,
   challenge_ttl_seconds: 120,
 } as const;

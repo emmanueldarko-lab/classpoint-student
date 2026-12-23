@@ -220,6 +220,7 @@ export function AdminPage() {
               <option value="lockout_minutes" />
               <option value="email_code_ttl_minutes" />
               <option value="registration_ttl_hours" />
+              <option value="student_id_verification" />
             </datalist>
             <input className="input" name="value" placeholder="Value" required />
             <button className="btn-primary sm:col-span-2">Save setting</button>
