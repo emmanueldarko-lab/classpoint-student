@@ -266,28 +266,43 @@ export function RegisterPage() {
   useEffect(() => {
     api<Department[]>("/departments").then(setDepartments).catch(() => setDepartments([]));
     api<Semester[]>("/semesters").then(setSemesters).catch(() => setSemesters([]));
-    // Development-only resume link, used when a registration was started
-    // outside this browser (for example through the API during testing).
+    // If the registration's email was already verified (for example the student
+    // verified it earlier and is returning to finish face enrolment), skip
+    // straight to the face step. "Code required" just means it is not verified
+    // yet, so stay on the email step.
+    const resumeAt = (registration: SavedRegistration) => {
+      setSaved(registration);
+      setStep("email");
+      verifyEmail(registration.token, "")
+        .then((result) => {
+          if (result.next === "FACE_ENROLMENT") setStep("face");
+          else if (result.next === "DONE") {
+            saveRegistration(null);
+            navigate("/login", { replace: true });
+          }
+        })
+        .catch(() => undefined);
+    };
+    // Resume link, used when a registration was started outside this browser
+    // (for example through the API or on another device). The token is the
+    // same secret that protects the pending registration; the verification
+    // code is only echoed in development builds.
     const params = new URLSearchParams(window.location.search);
-    const resumeToken = import.meta.env.DEV ? params.get("resume") : null;
+    const resumeToken = params.get("resume");
     if (resumeToken) {
       const resumed: SavedRegistration = {
         token: resumeToken,
         email: params.get("email") || "",
-        emailDelivery: params.get("delivery") || "DEV_ECHO",
-        devCode: params.get("code") || undefined,
+        emailDelivery: params.get("delivery") || (import.meta.env.DEV ? "DEV_ECHO" : "EMAIL"),
+        devCode: import.meta.env.DEV ? params.get("code") || undefined : undefined,
       };
       saveRegistration(resumed);
-      setSaved(resumed);
-      setStep("email");
+      resumeAt(resumed);
       return;
     }
     const previous = loadSaved();
-    if (previous) {
-      setSaved(previous);
-      setStep("email");
-    }
-  }, []);
+    if (previous) resumeAt(previous);
+  }, [verifyEmail, navigate]);
 
   if (user) return <Navigate to="/dashboard" replace />;
 
@@ -333,7 +348,7 @@ export function RegisterPage() {
       saveRegistration(next);
       setSaved(next);
       setEmailInfo("");
-      setStep("email");
+      setStep(result.next === "FACE_ENROLMENT" ? "face" : "email");
     } catch (e) {
       setError(message(e));
     } finally {

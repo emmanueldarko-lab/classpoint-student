@@ -11,7 +11,7 @@ export interface RegistrationStartResult {
   registrationToken: string;
   email: string;
   studentId: string | null;
-  next: "VERIFY_EMAIL";
+  next: "VERIFY_EMAIL" | "FACE_ENROLMENT";
   emailDelivery: "EMAIL" | "DEV_ECHO" | "ADMIN_VERIFICATION";
   devCode?: string;
 }

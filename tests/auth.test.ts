@@ -111,6 +111,41 @@ describe("authentication, registration and role-based access", () => {
     expect(await prisma.user.count({ where: { studentId: "PU2002" } })).toBe(1);
   });
 
+  it("resumes an unfinished registration when the same student re-enters their details", async () => {
+    await addRegistryEntry("PU2003", "Adwoa Serwaa");
+    const payload = registrationPayload("PU2003", "Adwoa Serwaa", "adwoa@test.dev");
+    const first = await call("/api/auth/register/start", { method: "POST", body: payload });
+    expect(first.status).toBe(201);
+
+    // A wrong password must not expose or take over the pending account.
+    const wrongPassword = await call("/api/auth/register/start", {
+      method: "POST",
+      body: registrationPayload("PU2003", "Adwoa Serwaa", "adwoa@test.dev", {
+        password: "WrongPass#2026",
+        confirmPassword: "WrongPass#2026",
+      }),
+    });
+    expect(wrongPassword.status).toBe(409);
+    expect(wrongPassword.body.error.code).toBe("STUDENT_ID_TAKEN");
+
+    const resumed = await call("/api/auth/register/start", { method: "POST", body: payload });
+    expect(resumed.status).toBe(200);
+    expect(resumed.body.data.next).toBe("VERIFY_EMAIL");
+    expect(resumed.body.data.devCode).toMatch(/^\d{6}$/);
+    expect(await prisma.user.count({ where: { studentId: "PU2003" } })).toBe(1);
+
+    const verify = await call("/api/auth/register/verify-email", {
+      method: "POST",
+      body: { registrationToken: resumed.body.data.registrationToken, code: resumed.body.data.devCode },
+    });
+    expect(verify.status).toBe(200);
+
+    const afterEmail = await call("/api/auth/register/start", { method: "POST", body: payload });
+    expect(afterEmail.status).toBe(200);
+    expect(afterEmail.body.data.next).toBe("FACE_ENROLMENT");
+    expect(afterEmail.body.data.devCode).toBeUndefined();
+  });
+
   it("rejects student IDs that are not on the university register or whose name does not match", async () => {
     const unknown = await call("/api/auth/register/start", {
       method: "POST",

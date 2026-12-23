@@ -133,11 +133,54 @@ export async function handleAuthRoutes(request: Request, path: string, method: s
     }
 
     const existingById = await prisma.user.findUnique({ where: { studentId } });
+    const existingByEmail = await prisma.user.findUnique({ where: { email } });
+
+    // The same person re-submitting an unfinished sign-up (for example after
+    // clicking "Start over" following a failed face capture) should resume
+    // where they left off instead of being blocked as a duplicate. Both the
+    // student ID and email must belong to the same pending account and the
+    // password must match, so this cannot be used to take over an account.
+    if (
+      existingById &&
+      existingByEmail &&
+      existingById.id === existingByEmail.id &&
+      existingById.accountStatus === "PENDING_VERIFICATION"
+    ) {
+      const passwordMatches = await verifyPassword(body.password, existingById.passwordHash);
+      if (passwordMatches) {
+        const registrationToken = newToken(32);
+        const ttlHours = await getSettingNumber("registration_ttl_hours", SETTING_DEFAULTS.registration_ttl_hours);
+        const resumed = await prisma.user.update({
+          where: { id: existingById.id },
+          data: {
+            registrationTokenHash: hashToken(registrationToken),
+            registrationExpiresAt: new Date(now.getTime() + ttlHours * 60 * 60 * 1000),
+          },
+        });
+        let emailDelivery = "NONE";
+        let code = "";
+        if (!resumed.emailVerifiedAt) {
+          const issued = await issueEmailCode(resumed);
+          emailDelivery = issued.delivery;
+          code = issued.code;
+        }
+        await audit(resumed.id, "USER_REGISTRATION_RESUMED", "user", resumed.id, { studentId, email });
+        await logAuthEvent({ userId: resumed.id, identifier: email, eventType: "REGISTRATION_RESUMED", status: "SUCCESS", request });
+        return ok({
+          registrationToken,
+          email: resumed.email,
+          studentId: resumed.studentId,
+          next: resumed.emailVerifiedAt ? "FACE_ENROLMENT" : "VERIFY_EMAIL",
+          emailDelivery: emailDelivery === "RESEND" || emailDelivery === "WEBHOOK" ? "EMAIL" : emailDelivery,
+          ...devCodeField(emailDelivery, code),
+        });
+      }
+    }
+
     if (existingById) {
       await logAuthEvent({ userId: existingById.id, identifier: studentId, eventType: "REGISTRATION_STARTED", status: "FAILURE", failureCategory: "STUDENT_ID_TAKEN", request });
       throw new ApiError(409, STUDENT_ID_TAKEN, "STUDENT_ID_TAKEN");
     }
-    const existingByEmail = await prisma.user.findUnique({ where: { email } });
     if (existingByEmail) {
       await logAuthEvent({ userId: existingByEmail.id, identifier: email, eventType: "REGISTRATION_STARTED", status: "FAILURE", failureCategory: "EMAIL_TAKEN", request });
       throw new ApiError(409, "Registration failed. This email address has already been registered.", "EMAIL_TAKEN");
