@@ -15,7 +15,9 @@ export function hashEmailCode(userId: string, code: string) {
 export function emailDeliveryMethod(): EmailDeliveryMethod {
   if (env.resendApiKey) return "RESEND";
   if (env.emailWebhookUrl) return "WEBHOOK";
-  return env.emailDevEcho ? "DEV_ECHO" : "ADMIN_VERIFICATION";
+  // Development and tests echo the code in the API response instead of sending.
+  if (!env.isProduction) return "DEV_ECHO";
+  return "ADMIN_VERIFICATION";
 }
 
 function escapeHtml(value: string) {
@@ -61,7 +63,12 @@ export async function sendEmail(options: {
     }
     return method;
   }
-  return method;
+  if (method === "DEV_ECHO") return method;
+  // Production with no provider configured: fail loudly instead of silently
+  // falling back to manual verification or echoing the code.
+  const error = new Error("Email delivery is not configured on this deployment.") as Error & { code?: string };
+  error.code = "EMAIL_NOT_CONFIGURED";
+  throw error;
 }
 
 export async function sendVerificationCodeEmail(to: string, fullName: string, code: string, ttlMinutes: number): Promise<EmailDeliveryMethod> {

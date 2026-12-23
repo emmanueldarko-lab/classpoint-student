@@ -283,18 +283,17 @@ export function RegisterPage() {
         })
         .catch(() => undefined);
     };
-    // Resume link, used when a registration was started outside this browser
-    // (for example through the API or on another device). The token is the
-    // same secret that protects the pending registration; the verification
-    // code is only echoed in development builds.
+    // Development-only resume link, used when a registration was started
+    // outside this browser (for example through the API during testing).
+    // Production registrations resume by re-entering the same details.
     const params = new URLSearchParams(window.location.search);
-    const resumeToken = params.get("resume");
+    const resumeToken = import.meta.env.DEV ? params.get("resume") : null;
     if (resumeToken) {
       const resumed: SavedRegistration = {
         token: resumeToken,
         email: params.get("email") || "",
-        emailDelivery: params.get("delivery") || (import.meta.env.DEV ? "DEV_ECHO" : "EMAIL"),
-        devCode: import.meta.env.DEV ? params.get("code") || undefined : undefined,
+        emailDelivery: params.get("delivery") || "DEV_ECHO",
+        devCode: params.get("code") || undefined,
       };
       saveRegistration(resumed);
       resumeAt(resumed);

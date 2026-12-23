@@ -25,6 +25,7 @@ import { validatePasswordPolicy } from "../security/password.js";
 import { logAuthEvent } from "../security/auth-log.js";
 import { generateEmailCode, hashEmailCode, sendEmail, sendVerificationCodeEmail } from "../security/email.js";
 import { normalizeStudentId, verifyStudentRegistry } from "../security/registry.js";
+import { emailDomain, emailDomainAcceptsMail } from "../security/email-validation.js";
 import { getSettingBool, getSettingNumber, SETTING_DEFAULTS } from "../security/settings.js";
 import { generateTotpSecret, otpauthUrl, verifyTotp } from "../security/totp.js";
 import { sha256Hex } from "../security/crypto.js";
@@ -66,6 +67,13 @@ async function issueEmailCode(user: { id: string; email: string; fullName: strin
     delivery = await sendVerificationCodeEmail(user.email, user.fullName, code, ttlMinutes);
   } catch (error) {
     console.warn("[classpoint] verification email delivery failed", error);
+    if (env.isProduction) {
+      const failureCode = (error as { code?: string }).code;
+      if (failureCode === "EMAIL_NOT_CONFIGURED") {
+        throw new ApiError(503, "Email delivery is not configured on this deployment. Please contact your university administrator.", "EMAIL_NOT_CONFIGURED");
+      }
+      throw new ApiError(502, "We could not send the verification email right now. Please check the address and try again in a moment.", "EMAIL_DELIVERY_FAILED");
+    }
     delivery = "FAILED";
   }
   return { code, delivery, ttlMinutes };
@@ -109,6 +117,16 @@ export async function handleAuthRoutes(request: Request, path: string, method: s
     const policyError = await validatePasswordPolicy(body.password, { fullName: body.fullName, studentId, email });
     if (policyError) {
       throw new ApiError(400, policyError, "WEAK_PASSWORD");
+    }
+
+    // The domain must be able to receive mail (MX/A record). Transient DNS
+    // failures do not block sign-up; only a definitive missing-domain result does.
+    const mxCheckEnabled =
+      process.env.NODE_ENV !== "test" &&
+      (await getSettingBool("email_mx_validation", SETTING_DEFAULTS.email_mx_validation));
+    if (mxCheckEnabled && !(await emailDomainAcceptsMail(emailDomain(email)))) {
+      await logAuthEvent({ identifier: email, eventType: "REGISTRATION_STARTED", status: "FAILURE", failureCategory: "EMAIL_DOMAIN_INVALID", request });
+      throw new ApiError(400, "That email address cannot receive mail. Check the address and try again.", "EMAIL_DOMAIN_INVALID");
     }
 
     // Registry lookup is disabled by default so students can register with

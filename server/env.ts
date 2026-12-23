@@ -22,7 +22,8 @@ export const env = {
   emailFrom: process.env.EMAIL_FROM || "CLASSPOINT <onboarding@resend.dev>",
   emailWebhookUrl: process.env.EMAIL_WEBHOOK_URL || "",
   emailWebhookSecret: process.env.EMAIL_WEBHOOK_SECRET || "",
-  emailDevEcho: process.env.NODE_ENV !== "production" || process.env.EMAIL_DEV_ECHO === "1",
+  // Never echo verification codes in production builds.
+  emailDevEcho: process.env.NODE_ENV !== "production",
   passwordBreachCheck: process.env.PASSWORD_BREACH_CHECK !== "off" && process.env.NODE_ENV !== "test",
 };
 

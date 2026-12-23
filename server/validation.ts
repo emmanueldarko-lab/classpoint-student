@@ -1,12 +1,29 @@
 import { z } from "zod";
 import { ApiError } from "./responses.js";
 import { isValidStudentId, STUDENT_ID_MESSAGE } from "./security/registry.js";
+import { emailAddressProblem } from "./security/email-validation.js";
 
 // The integration tests use short synthetic IDs; enforce the PUIT format everywhere else.
 const studentIdSchema = z.string().trim().min(2).max(40).refine(
   (value) => process.env.NODE_ENV === "test" || isValidStudentId(value),
   STUDENT_ID_MESSAGE,
 );
+
+// Production email validation: real syntax, no example/test domains, no
+// disposable inboxes. Integration tests use synthetic @test.dev addresses.
+const emailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254, "Enter a valid email address.")
+  .email("Enter a valid email address.")
+  .superRefine((value, ctx) => {
+    if (process.env.NODE_ENV === "test") return;
+    // Basic syntax failures are already reported by .email() above.
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return;
+    const problem = emailAddressProblem(value);
+    if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+  });
 
 const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:mm");
@@ -39,7 +56,7 @@ export const schemas = {
     .object({
       fullName: z.string().trim().min(2).max(120),
       studentId: studentIdSchema,
-      email: z.string().trim().toLowerCase().email(),
+      email: emailSchema,
       phone: z.string().trim().min(7).max(30),
       password: z.string().min(1).max(128),
       confirmPassword: z.string().min(1).max(128),
@@ -214,7 +231,7 @@ export const schemas = {
   userCreate: z.object({
     fullName: z.string().trim().min(2).max(120),
     studentId: z.string().trim().min(2).max(40),
-    email: z.string().trim().toLowerCase().email(),
+    email: emailSchema,
     password: z.string().min(1).max(128),
     role: z.enum(["STUDENT", "COURSE_REPRESENTATIVE", "UNIVERSITY_ADMIN", "SUPER_ADMIN"]).default("STUDENT"),
     courseId: optionalText(64),
@@ -235,7 +252,7 @@ export const schemas = {
   registryEntry: z.object({
     studentId: studentIdSchema,
     fullName: z.string().trim().min(2).max(120),
-    email: z.string().trim().toLowerCase().email().optional().nullable().or(z.literal("")),
+    email: emailSchema.optional().nullable().or(z.literal("")),
     programme: optionalText(120),
     level: optionalText(40),
     departmentId: optionalText(64),
@@ -292,7 +309,12 @@ export const schemas = {
 export function parse<T extends z.ZodTypeAny>(schema: T, data: unknown): z.infer<T> {
   const result = schema.safeParse(data);
   if (!result.success) {
-    throw new ApiError(400, "Please check the submitted information.", "VALIDATION_ERROR", result.error.flatten());
+    const flat = result.error.flatten();
+    const firstFieldMessage = Object.values(flat.fieldErrors)
+      .flat()
+      .find((message): message is string => Boolean(message));
+    const message = firstFieldMessage || flat.formErrors[0] || "Please check the submitted information.";
+    throw new ApiError(400, message, "VALIDATION_ERROR", flat);
   }
   return result.data;
 }

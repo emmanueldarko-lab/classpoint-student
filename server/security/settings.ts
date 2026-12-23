@@ -32,5 +32,7 @@ export const SETTING_DEFAULTS = {
   // it being looked up on the university register first. Set to true to
   // restore register (ID + name) verification.
   student_id_verification: false,
+  // Check that a registration email's domain has MX/A records before creating the account.
+  email_mx_validation: true,
   challenge_ttl_seconds: 120,
 } as const;
